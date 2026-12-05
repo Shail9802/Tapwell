@@ -15,7 +15,7 @@ This is the operating procedure for Tapwell, not a claim of legal certification.
 ## Processing boundaries
 
 - Local data supports user-selected focus/habit tools; app-private storage and Android screen lock are the baseline controls. Water event pruning occurs on new logs, not an exact timed purge.
-- Google identity and Drive configuration are optional. Custom habit titles may reveal health information and saved work location is precise. Disclose these before sync. Drink-event history and water-export consent/status never enter Drive configuration sync.
+- Google identity and Drive configuration are optional. Custom habit titles may reveal health information and saved work location is precise. Disclose these before backup. Explicit backups (Drive or file) include drink-event history, habit logs and activity counts; water-export consent, destination and pending-delivery state never do, and restored drinks are never re-exported.
 - Health Connect export is opt-in, hydration-write only. Native Samsung export requires separate opt-in/approval, writes confirmed water and reads only own-ID matches for retry safety. No unrelated health access, advertising, developer health-data server or automatic backfill.
 - One active export destination; changing it requires disconnect. Do not replay old destination queues into the new destination.
 - Treat privacy contact mail and SDK partnership profile as separate processing from app water data. Do not publish the business address, phone or credentials in app source or support attachments.

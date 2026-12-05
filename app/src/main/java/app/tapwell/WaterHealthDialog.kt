@@ -38,7 +38,7 @@ import kotlinx.coroutines.withContext
 import java.time.Instant
 
 private const val WATER_PRIVACY = "When you enable export, Tapwell writes the amount and original timestamp of each newly confirmed Water drink to Health Connect on this phone. NFC pairing, reminder previews, and stand breaks are not exported. Tapwell requests only permission to write water intake; it does not read other apps’ health records. Other apps can access exported drinks only if you grant them Health Connect permissions."
-private const val WATER_RETENTION = "Water-event history and its queue are excluded from Google Drive settings sync. Export is independent of your Google account. Disconnecting stops future and queued exports without deleting records already in your chosen health app. Local events older than 90 days are pruned when you log another drink; unsent events remain until sent or disconnected. You can export or delete local water-event history below. Daily habit totals are separate; clearing Android app storage removes all local Tapwell data."
+private const val WATER_RETENTION = "Water-event history is included in backups you make in Backup & restore; its export queue and connection are not, and restored drinks are never exported again. Export is independent of your Google account. Disconnecting stops future and queued exports without deleting records already in your chosen health app. Local events older than 90 days are pruned when you log another drink; unsent events remain until sent or disconnected. You can export or delete local water-event history below. Daily habit totals are separate; clearing Android app storage removes all local Tapwell data."
 
 @Composable
 internal fun WaterHealthDialog(activity: MainActivity, dismiss: () -> Unit) {

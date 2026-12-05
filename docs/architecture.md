@@ -12,12 +12,13 @@ flowchart TD
     Store --> Water["Confirmed Water event journal"]
     Water --> Export["Opt-in water export job"]
     Export --> Health["One selected health destination"]
-    Local --> Allowlist["Portable configuration allowlist"]
-    Allowlist <--> Sync["Account-bound sync coordinator"]
-    Sync <--> Drive["User's private Drive appDataFolder"]
+    Local --> Allowlist["Backup key allowlist"]
+    Allowlist --> Backup["Explicit backup & restore"]
+    Backup <--> Drive["User's private Drive appDataFolder"]
+    Backup <--> File["User-chosen backup file"]
 ```
 
-The diagram shows logical data flow, not a promise that every low-level store write directly invokes all side effects. Callers use the existing orchestration to reconcile reminders and refresh UI/widgets. Water events, sleep history, activity counters and active timers do not pass through the portable configuration allowlist.
+The diagram shows logical data flow, not a promise that every low-level store write directly invokes all side effects. Callers use the existing orchestration to reconcile reminders and refresh UI/widgets. Active timers, unlock/removal deadlines, identity, widget selections and water-export state never pass through the backup allowlist.
 
 ## Source map
 
@@ -39,7 +40,8 @@ All Kotlin paths below are relative to `app/src/main/java/app/tapwell/` unless n
 | Activity charts | `ActivityChart.kt`, `FocusUsageCharts.kt` | Habit/Focus counts, Android usage charts, daily limits |
 | Widgets | `TapwellWidgets.kt`, `WidgetLayout.kt`, `WidgetActivities.kt` | RemoteViews, responsive grids, selection, logging and water motion |
 | Google identity | `GoogleSignIn.kt`, `GoogleTokenVerifier.kt`, `GoogleAccountDialog.kt` | Credential Manager sign-in, token validation and account UI |
-| Configuration sync | `SetupSync.kt`, `DriveSetup.kt`, `PortableSetup.kt`, `SetupMerge.kt` | Drive authorization, replicas, allowlisted settings, merge and Android job |
+| Backup and restore | `Backup.kt`, `SetupSync.kt` (`BackupCenter`), `DriveSetup.kt`, `BackupDialogs.kt` | Backup allowlist/format/validation, restore planning, Drive authorization and backup files, step-by-step restore UI. `PortableSetup.kt`/`SetupMerge.kt` remain only for legacy sync state cleanup and tests |
+| QR tags | `QrTags.kt`, `QrTagWizard.kt` | Google code scanner, QR image generation/saving, three-step QR tag creation |
 | Water journal/export | `WaterEvents.kt`, `WaterHealth.kt`, `WaterHealthDialog.kt`, `SamsungWater.kt` | Confirmed drink events, opt-in destination, retry/idempotency and privacy controls |
 | Platform integrations | `SystemReminders.kt`, `NfcAutomation.kt`, `DeviceAdministration.kt` | External reminder drafts, Samsung routines and device-admin status |
 | Samsung implementation variants | `app/src/samsung/.../SamsungWaterApi.kt`, `app/src/noSamsung/.../SamsungWaterApi.kt` | Licensed implementation or default no-SDK stub |
@@ -52,16 +54,17 @@ There is no developer-operated user database, REST API, Firebase dependency or a
 
 Normal habit completion flows from a reminder, widget or explicit habit confirmation into `Store.logHabit`, domain completion rules and the local preference transaction. Water also appends a `WaterEvent` with the serving volume at that moment. Reconcile reminders, clear the pending alert when appropriate and refresh widgets through the existing orchestration. If export is enabled, schedule the existing export job. Do not create separate accounting paths for widgets, NFC and manual logging.
 
-`Store` publishes revisions for UI updates. Configuration sync uses an explicit group/key allowlist in `PortableSetup`; adding a preference to the store does not automatically make it portable. Decide and document whether each new setting is local or synced. Maintain backward decoding/defaults for existing installations and legacy minute-based durations.
+`Store` publishes revisions for UI updates. Backups use explicit key patterns in `Backup.kt` (`backupPart`), split into Tags, Settings and History; adding a preference does not automatically include it. Decide and document whether each new key is backed up, add validation in `decodeBackup` and cover restore behavior in `BackupTest`. Nothing uploads, downloads or applies without a user action. Maintain backward decoding/defaults for existing installations and legacy minute-based durations.
 
 | Data | Location and portability |
 | --- | --- |
-| Focus list, paired tags, habit settings, chime, wallpaper-color preference, work rules/coordinates | Local; selected groups may enter optional private Drive configuration sync |
-| Daily water/progress, activity counts, reminder timers, active unlock/removal deadlines, daily app caps | Device-local; never merge these as cross-device counters |
-| Quiet hours, meal snoozes, regional/time preferences, widget choices, Android permissions/admin status | Device-local; inspect the allowlist before changing this boundary |
-| Sleep diary/session/preferences | Separate local sleep storage; excluded from Drive and water export |
-| Water-event journal and export queue/consent/destination | Device-local; excluded from Drive configuration sync |
-| Identity and sync metadata | Bound to the signed-in Google account/project; never log raw tokens |
+| Focus list, paired tags, habit settings, chime, wallpaper-color preference, work rules/coordinates, quiet hours, meal times, units, daily caps, sleep preferences | Local; included in explicit backups (Tags/Settings) |
+| Habit logs, today's progress, activity counts, water-event journal, sleep diary | Local; included in explicit backups (History). Merge restores combine logs/events by id and take per-count maxima; today's progress is restored only from a same-day backup and never summed |
+| Reminder timers other than today's due time, active unlock/removal deadlines | Device-local; never backed up |
+| Widget choices, Android permissions/admin status, Google profile, launcher alias | Device-local; never backed up |
+| Active sleep session | Separate local sleep storage; never backed up or exported |
+| Water export queue/consent/destination | Device-local; never backed up. Restored water events are marked not pending |
+| Identity | Bound to the signed-in Google account/project; Drive calls verify the Drive account matches; never log raw tokens |
 
 Use app-private storage and existing helpers. Do not enable Android backup indiscriminately: the application currently sets `allowBackup=false`. New persistence formats need validation, limits, migration/default behavior and tests for malformed/older input. Preserve deadline behavior based on wall time, elapsed time and boot identity; do not reduce lock enforcement to an easily shifted wall clock.
 
@@ -69,10 +72,10 @@ Use app-private storage and existing helpers. Do not enable Android backup indis
 
 - Credential Manager supplies Google identity. Preserve RSA signature, issuer, audience, nonce, expiry/issued-at and verified-email checks in `GoogleTokenVerifier`. Decoding a JWT is not verification.
 - Drive access is separately authorized for the same signed-in account. Keep account/project matching and sign-out cancellation checks.
-- Drive stores schema-1 per-installation replica JSON in the user's `appDataFolder`. Group changes use revisions and source IDs for deterministic ordering, with null values representing deletion. Inspect `mergeSetup` before changing conflict behavior.
-- On first connection, remote settings take priority where they overlap; local-only groups can be retained. Disconnect/account change resets replica metadata so queued changes cannot leak to another account. Sign-out retains restored local settings; it is not data erasure.
+- Drive stores explicit `tapwell-backup-<created>.json` files (format `tapwell-backup`, version 1) in the user's `appDataFolder`; the newest 10 are kept. Files from the pre-3.3.0 automatic sync (`tapwell-setup-*`) are ignored, and 3.3.0 cancels the old sync jobs and clears local replica state on launch.
+- `decodeBackup` drops keys outside the allowlist and rejects wrong types or out-of-range values; never apply an unvalidated key. Restore plans are pure (`planRestore`) and tested; `BackupCenter.restore` writes the plan and then reconciles reminders and widgets. Sign-out retains restored local settings; it is not data erasure.
 - Public OAuth client IDs/project IDs are not secrets. Client secrets, refresh/access tokens, private keys and keystores must never enter source, screenshots or logs. Independent package/signing identities need matching OAuth registrations; official APK users do not create clients.
-- Preserve bounded network responses, timeouts, disabled redirects for credential-bearing requests and useful consent/error states. Sync denial or network loss must not prevent local Focus/habit use.
+- Preserve bounded network responses, timeouts, disabled redirects for credential-bearing requests and useful consent/error states. Drive denial or network loss must not prevent local Focus/habit use. Restores never remove Focus apps.
 
 ### Water integrations
 

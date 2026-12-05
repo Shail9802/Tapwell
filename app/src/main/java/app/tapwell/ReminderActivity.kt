@@ -104,7 +104,8 @@ internal class ReminderActivity : TapActivity() {
         }
         LaunchedEffect(habit?.id, needsNfc, locked, ready, test) {
             cancelScan()
-            if (habit != null && needsNfc && !locked && ready) log(habit, fromReminder = true, test = test, onSuccess = ::next)
+            // Start the scan even with NFC off, so the habit's QR code can be used.
+            if (habit != null && needsNfc && !locked) log(habit, fromReminder = true, test = test, onSuccess = ::next)
         }
         BackHandler(onBack = ::next)
         Box(
@@ -131,7 +132,7 @@ internal class ReminderActivity : TapActivity() {
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
-                    if (needsNfc) NfcTapAnimation(Modifier.size(width = 206.dp, height = 134.dp))
+                    if (needsNfc && hasNfc) NfcTapAnimation(Modifier.size(width = 206.dp, height = 134.dp))
                     else IconBadge(Symbol.HABITS)
                     Text(
                         when {
@@ -146,7 +147,8 @@ internal class ReminderActivity : TapActivity() {
                         when {
                             !active -> "This reminder is no longer due."
                             locked -> "Unlock to view and complete this reminder."
-                            needsNfc && !ready -> "Turn on NFC to scan your tag."
+                            needsNfc && !hasNfc -> "Scan your tag’s QR code to log it."
+                            needsNfc && !ready -> "Turn on NFC to scan your tag, or scan its QR code."
                             test && needsNfc -> "Tap any paired tag to test NFC. Your timer stays as it is."
                             test -> "This preview tests the alert. Your habit and timer stay as they are."
                             habit == Habit.WATER -> "Drink ${waterAmount(this@ReminderActivity, settings?.servingMl ?: 250)}, then hold your phone near your Water tag."
@@ -162,15 +164,24 @@ internal class ReminderActivity : TapActivity() {
                     }
                     when {
                         active && locked -> Button(onClick = ::unlock, modifier = Modifier.fillMaxWidth()) { Text("Unlock") }
-                        needsNfc && !ready -> Button(
-                            onClick = { openSettings(Intent(Settings.ACTION_NFC_SETTINGS)) },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("NFC settings") }
-                        needsNfc -> Text(
-                            "Ready to scan",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        needsNfc && !ready && hasNfc -> {
+                            Button(
+                                onClick = { openSettings(Intent(Settings.ACTION_NFC_SETTINGS)) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("NFC settings") }
+                            androidx.compose.material3.OutlinedButton(onClick = ::scanQrCode, modifier = Modifier.fillMaxWidth()) {
+                                Text("Scan QR code")
+                            }
+                        }
+                        needsNfc && !ready -> Button(onClick = ::scanQrCode, modifier = Modifier.fillMaxWidth()) { Text("Scan QR code") }
+                        needsNfc -> {
+                            Text(
+                                "Ready to scan",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            TextButton(onClick = ::scanQrCode) { Text("Scan QR code instead") }
+                        }
                         active && test -> Button(onClick = ::next, modifier = Modifier.fillMaxWidth()) { Text("Done") }
                         active -> Button(
                             onClick = { log(habit, fromReminder = true, onSuccess = ::next) },

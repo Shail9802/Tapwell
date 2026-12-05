@@ -21,9 +21,6 @@ internal class Store private constructor(context: Context) {
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         changes.value++
         TapwellWidgets.scheduleUpdate(context)
-        if (!portableSetup.applying && portablePreference(key) && portableSetup.connected()) {
-            SetupSync.scheduleEdit(context)
-        }
     }
 
     init { prefs.registerOnSharedPreferenceChangeListener(listener) }

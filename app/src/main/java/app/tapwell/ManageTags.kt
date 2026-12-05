@@ -1,14 +1,11 @@
 package app.tapwell
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -29,15 +26,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import java.util.UUID
 
 @Composable
 internal fun ManageTagsDialog(activity: MainActivity, slot: TagSlot, dismiss: () -> Unit) {
     val revision by activity.store.revision.collectAsState()
     val tags = remember(revision, slot) { activity.store.tags(slot) }
     var label by rememberSaveable(slot.key) { mutableStateOf("") }
-    var testCode by rememberSaveable(slot.key) { mutableStateOf<String?>(null) }
     var recovery by rememberSaveable(slot.key) { mutableStateOf(false) }
+    var creatingQr by rememberSaveable(slot.key) { mutableStateOf(false) }
+    if (creatingQr) {
+        QrTagWizard(activity, slot, dismiss = { creatingQr = false })
+        return
+    }
     LaunchedEffect(tags.size) { label = "" }
     var renaming by remember(slot.key) { mutableStateOf<PairedTag?>(null) }
     var newName by rememberSaveable(slot.key) { mutableStateOf("") }
@@ -71,7 +71,7 @@ internal fun ManageTagsDialog(activity: MainActivity, slot: TagSlot, dismiss: ()
         AlertDialog(
             onDismissRequest = { recovery = false },
             title = { Text("Recover ${slot.title} tags?") },
-            text = { Text("If you lost your tags or restored an unfamiliar pairing, confirm your phone’s screen lock and scan your replacement tag. This replaces all ${slot.title} tags only after a valid new scan. Your habit progress is kept. If sync is enabled, the replacement also syncs to devices using this Google account.") },
+            text = { Text("If you lost your tags or restored an unfamiliar pairing, confirm your phone’s screen lock and scan your replacement tag. This replaces all ${slot.title} tags only after a valid new scan. Your habit progress is kept.") },
             confirmButton = {
                 TextButton(onClick = {
                     recovery = false
@@ -94,7 +94,7 @@ internal fun ManageTagsDialog(activity: MainActivity, slot: TagSlot, dismiss: ()
                 tags.forEach { tag ->
                     ListItem(
                         headlineContent = { Text(tag.label) },
-                        supportingContent = { Text(if (tag.id.startsWith(TAGFOLD_PREFIX)) "Tapwell code" else "Physical tag") },
+                        supportingContent = { Text(if (tag.id.startsWith(TAGFOLD_PREFIX)) "QR or Tapwell code" else "NFC tag") },
                         trailingContent = {
                             Row {
                                 TextButton(onClick = {
@@ -133,20 +133,9 @@ internal fun ManageTagsDialog(activity: MainActivity, slot: TagSlot, dismiss: ()
                         TextButton(onClick = { recovery = true }) { Text("Lost access to these tags?") }
                     }
                 }
-                val code = testCode
-                if (code == null) {
-                    TextButton(onClick = { testCode = TAGFOLD_PREFIX + UUID.randomUUID().toString() }) {
-                        Text("Generate Tagfold code")
-                    }
-                } else {
-                    Text("On another phone, paste this into a Tagfold Text tag and start emulating it.")
-                    SelectionContainer { Text(code, style = MaterialTheme.typography.bodyMedium) }
-                    TextButton(onClick = {
-                        val clipboard = activity.getSystemService(ClipboardManager::class.java)
-                        clipboard.setPrimaryClip(ClipData.newPlainText("Tapwell tag", code))
-                        activity.notice("Tagfold code copied")
-                    }) { Text("Copy code") }
-                }
+                Text("No NFC sticker? Make a QR code tag you can print or show on another screen.",
+                    style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { creatingQr = true }) { Text("Create a QR code tag") }
             }
         },
         confirmButton = { TextButton(onClick = { activity.addTag(slot, label) }) { Text("Add tag") } },

@@ -339,6 +339,36 @@ internal abstract class TapActivity : ComponentActivity() {
         }
     }
 
+    /** Completes the waiting scan with a tag read over NFC or from a QR code. */
+    private fun deliver(active: ScanRequest, reading: ScannedTag, prepared: String?) {
+        val label = active.label ?: store.pairedLabel(active.slot, reading)
+        val error = prepared ?: active.onTag(reading)
+        if (error == null) {
+            TagScanFeedback.show(this, reading, active.doneMessage ?: tagScanMessage(active.slot, label))
+            window.decorView.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+            if (request === active) cancelScan()
+        } else scanError = error
+    }
+
+
+    val hasNfc get() = nfc != null
+
+    /** Scans a Tapwell QR code for the waiting request, through Google's code scanner. */
+    fun scanQrCode() {
+        val active = request ?: return
+        if (active.onRawTag != null) return
+        scanError = null
+        scanQrTag(this) { result ->
+            if (request !== active) return@scanQrTag
+            when (result) {
+                is QrScanResult.Tag -> deliver(active, result.tag, null)
+                QrScanResult.NotTapwell -> scanError = "That QR code isn’t a Tapwell tag."
+                QrScanResult.Cancelled -> Unit
+                is QrScanResult.Failed -> scanError = result.message
+            }
+        }
+    }
+
     protected fun cancelScan() {
         request = null
         syncReader()
@@ -363,13 +393,7 @@ internal abstract class TapActivity : ComponentActivity() {
                     }
                     // The action can close the scanner before Android sees the tag leave the field.
                     nfc?.ignore(tag, TAG_REMOVAL_DEBOUNCE_MS, null, null)
-                    val label = active.label ?: store.pairedLabel(active.slot, reading)
-                    val error = prepared ?: active.onTag(reading)
-                    if (error == null) {
-                        TagScanFeedback.show(this, reading, active.doneMessage ?: tagScanMessage(active.slot, label))
-                        window.decorView.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                        if (request === active) cancelScan()
-                    } else scanError = error
+                    deliver(active, reading, prepared)
                 }
             }, NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or
                 NfcAdapter.FLAG_READER_NFC_F or NfcAdapter.FLAG_READER_NFC_V or
@@ -413,6 +437,7 @@ internal abstract class TapActivity : ComponentActivity() {
         if (active.inlinePrompt) return
         val revision = permissionRevision
         val ready = androidx.compose.runtime.remember(revision, active) { nfcReady() }
+        val qr = active.onRawTag == null
         AlertDialog(
             onDismissRequest = ::cancelScan,
             icon = {
@@ -422,21 +447,30 @@ internal abstract class TapActivity : ComponentActivity() {
             title = { Text(active.title) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(if (ready) active.detail else "Turn on NFC to scan a tag.")
+                    Text(when {
+                        ready -> active.detail
+                        !hasNfc && qr -> "This phone doesn’t have NFC. Scan a Tapwell QR code instead."
+                        !hasNfc -> "This needs an NFC tag, and this phone doesn’t have NFC."
+                        qr -> "Turn on NFC to scan a tag, or scan a Tapwell QR code."
+                        else -> "Turn on NFC to scan a tag."
+                    })
                     scanError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    if (qr) androidx.compose.material3.OutlinedButton(onClick = ::scanQrCode) { Text("Scan QR code") }
                 }
             },
             confirmButton = {
-                if (ready) TextButton(onClick = ::cancelScan) { Text("Cancel") }
+                if (ready || !hasNfc) TextButton(onClick = ::cancelScan) { Text("Cancel") }
                 else TextButton(onClick = { openSettings(Intent(Settings.ACTION_NFC_SETTINGS)) }) { Text("NFC settings") }
             },
-            dismissButton = { if (!ready) TextButton(onClick = ::cancelScan) { Text("Cancel") } }
+            dismissButton = { if (!ready && hasNfc) TextButton(onClick = ::cancelScan) { Text("Cancel") } }
         )
     }
 }
 
 internal class MainActivity : TapActivity() {
-    val setupSync by lazy { SetupSync.get(this) }
+    val backups by lazy { BackupCenter.get(this) }
+    /** A backup the user picked, waiting for them to choose what to restore. */
+    var pendingRestore by mutableStateOf<BackupFile?>(null)
     val waterHealth by lazy { WaterHealth.get(this) }
     private val waterPermission = registerForActivityResult(
         androidx.health.connect.client.PermissionController.createRequestPermissionResultContract()
@@ -506,18 +540,107 @@ internal class MainActivity : TapActivity() {
         }
     }
 
+    private var driveOperation: DriveOperation? = null
     private val googleAuthorization = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
-        if (result.resultCode != RESULT_OK) {
-            setupSync.authorizationCancelled()
+        val operation = driveOperation
+        driveOperation = null
+        if (result.resultCode != RESULT_OK || operation == null) {
+            backups.authorizationCancelled()
             return@registerForActivityResult
         }
         lifecycleScope.launch {
             try {
                 val authorized = Identity.getAuthorizationClient(this@MainActivity)
                     .getAuthorizationResultFromIntent(result.data)
-                setupSync.connect(authorized)
+                backups.run(operation, authorized)
             } catch (error: com.google.android.gms.common.api.ApiException) {
-                setupSync.authorizationFailed(error)
+                backups.authorizationFailed(error)
+            }
+        }
+    }
+    private val saveBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            try {
+                val text = encodeBackup(backups.createBackup())
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+                }
+                backups.show("Backup saved.")
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                backups.show("Couldn’t save the backup there. Try another location.", error = true)
+            }
+        }
+    }
+    private val openBackup = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            try {
+                val text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    contentResolver.openInputStream(uri)!!.use { input ->
+                        val output = java.io.ByteArrayOutputStream()
+                        val buffer = ByteArray(8192)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count == -1) break
+                            require(output.size() + count <= MAX_BACKUP_BYTES) { "This backup is too large." }
+                            output.write(buffer, 0, count)
+                        }
+                        output.toString(Charsets.UTF_8.name())
+                    }
+                }
+                pendingRestore = decodeBackup(text)
+                backups.clearMessage()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                backups.show(error.message?.takeIf { error is IllegalArgumentException && it.endsWith(".") }
+                    ?: "This file isn’t a Tapwell backup.", error = true)
+            }
+        }
+    }
+
+    fun saveBackupFile() {
+        val stamp = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmm"))
+        try {
+            saveBackup.launch("Tapwell-backup-$stamp.json")
+        } catch (_: android.content.ActivityNotFoundException) {
+            notice("No file app is available to save the backup.")
+        }
+    }
+
+    fun openBackupFile() {
+        try {
+            openBackup.launch(arrayOf("application/json", "application/octet-stream", "text/plain"))
+        } catch (_: android.content.ActivityNotFoundException) {
+            notice("No file app is available to open a backup.")
+        }
+    }
+
+    fun restoreFromDrive(info: DriveBackupInfo) {
+        lifecycleScope.launch { backups.download(info)?.let { pendingRestore = it } }
+    }
+
+    /** Runs a Drive action, asking for Drive access first when Google needs the user's consent. */
+    fun driveAction(operation: DriveOperation) {
+        if (backups.status.value.busy) return
+        lifecycleScope.launch {
+            try {
+                val result = backups.authorize()
+                val resolution = result.pendingIntent
+                if (result.hasResolution() && resolution != null) {
+                    driveOperation = operation
+                    googleAuthorization.launch(IntentSenderRequest.Builder(resolution).build())
+                } else {
+                    backups.run(operation, result)
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                backups.authorizationCancelled()
+                throw cancelled
+            } catch (error: Exception) {
+                backups.authorizationFailed(error)
             }
         }
     }
@@ -525,7 +648,7 @@ internal class MainActivity : TapActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         migrateLauncherAppearance(this)
-        setupSync.prepare()
+        backups.prepare()
         setContent { TapTheme { Dashboard(this) } }
     }
 
@@ -540,51 +663,20 @@ internal class MainActivity : TapActivity() {
         }
         lifecycleScope.launch { waterHealth.refreshStatus() }
         if (store.waterExportEnabled()) WaterHealth.schedule(this)
-        val sync = store.portableSetup.sync()
-        if (sync != null && System.currentTimeMillis() - sync.lastSync > 30_000) {
-            SetupSync.scheduleEdit(this)
-        }
-    }
-
-    fun connectGoogleDrive() {
-        if (setupSync.status.value.busy) return
-        lifecycleScope.launch {
-            try {
-                val result = setupSync.authorize()
-                val resolution = result.pendingIntent
-                if (result.hasResolution() && resolution != null) {
-                    googleAuthorization.launch(IntentSenderRequest.Builder(resolution).build())
-                } else {
-                    setupSync.connect(result)
-                }
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                setupSync.authorizationCancelled()
-                throw cancelled
-            } catch (error: Exception) {
-                setupSync.authorizationFailed(error)
-            }
-        }
     }
 
     fun signInWithGoogle() {
-        if (setupSync.status.value.busy) return
-        setupSync.signingIn()
+        if (backups.status.value.busy) return
+        backups.signingIn()
         lifecycleScope.launch {
-            var signedIn = false
             try {
-                val user = GoogleSignIn.signIn(this@MainActivity)
-                store.saveGoogleUser(user)
-                signedIn = true
-                val result = setupSync.authorize()
-                val resolution = result.pendingIntent
-                if (result.hasResolution() && resolution != null) {
-                    googleAuthorization.launch(IntentSenderRequest.Builder(resolution).build())
-                } else setupSync.connect(result)
+                store.saveGoogleUser(GoogleSignIn.signIn(this@MainActivity))
+                backups.signedIn()
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                setupSync.authorizationCancelled()
+                backups.signedIn()
                 throw cancelled
             } catch (error: Exception) {
-                if (signedIn) setupSync.authorizationFailed(error) else setupSync.signInFailed(error)
+                backups.signInFailed(error)
             }
         }
     }

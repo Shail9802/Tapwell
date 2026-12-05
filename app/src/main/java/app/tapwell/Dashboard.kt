@@ -159,6 +159,7 @@ internal fun Dashboard(activity: MainActivity) {
     }
     tagSlot?.let { ManageTagsDialog(activity, it, dismiss = { tagSlot = null }) }
     activity.Scanner()
+    activity.pendingRestore?.let { file -> RestoreDialog(activity, file, dismiss = { activity.pendingRestore = null }) }
 }
 
 @Composable
@@ -562,8 +563,12 @@ private fun SetupPage(
     }
     if (visibleSection == "App") {
     val googleUser = remember(revision) { activity.store.googleUser() }
-    SetupRow("Google account", googleUser?.email ?: "Sign in to sync and restore your Tapwell setup.", "Open", googleUser != null) { googleSync = true }
-    if (googleSync) GoogleAccountDialog(activity, dismiss = { googleSync = false })
+    val lastBackup = remember(revision, googleSync) { activity.backups.lastDriveBackup() }
+    SetupRow("Backup & restore",
+        if (lastBackup > 0) "Last Drive backup ${android.text.format.DateUtils.getRelativeTimeSpanString(lastBackup)}${googleUser?.let { " · ${it.email}" }.orEmpty()}"
+        else "Back up to Google Drive or a file, and restore when you choose.",
+        "Open", lastBackup > 0) { googleSync = true }
+    if (googleSync) BackupDialog(activity, dismiss = { googleSync = false })
     SetupRow("Water sync", "Send confirmed drinks to a connected health app.", "Open",
         activity.store.waterExportEnabled()) { waterHealth = true }
     if (waterHealth) WaterHealthDialog(activity, dismiss = { waterHealth = false })

@@ -45,6 +45,36 @@ internal class DriveSetup(private val token: String) {
         return replicas
     }
 
+    /** Explicit backups in the private app folder, newest first. */
+    fun listBackups(): List<DriveBackupInfo> {
+        val uri = Uri.parse("$API/files").buildUpon()
+            .appendQueryParameter("spaces", "appDataFolder")
+            .appendQueryParameter("q", "name contains '$BACKUP_PREFIX' and trashed = false")
+            .appendQueryParameter("fields", "files(id,name,size,createdTime)")
+            .appendQueryParameter("orderBy", "createdTime desc")
+            .appendQueryParameter("pageSize", "50").build()
+        val files = JSONObject(request("GET", uri.toString())).optJSONArray("files") ?: JSONArray()
+        return (0 until files.length()).map(files::getJSONObject).filter { it.getString("name").startsWith(BACKUP_PREFIX) }.map {
+            DriveBackupInfo(it.getString("id"), it.getString("name"),
+                java.time.Instant.parse(it.getString("createdTime")).toEpochMilli(), it.optLong("size"))
+        }
+    }
+
+    fun downloadBackup(id: String): String = request("GET", "$API/files/${Uri.encode(id)}?alt=media")
+
+    fun uploadBackup(name: String, document: String) {
+        require(name.startsWith(BACKUP_PREFIX))
+        val boundary = UUID.randomUUID().toString()
+        val metadata = JSONObject().put("name", name).put("parents", JSONArray().put("appDataFolder")).toString()
+        val multipart = "--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$metadata\r\n" +
+            "--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$document\r\n--$boundary--\r\n"
+        request("POST", "$UPLOAD?uploadType=multipart", "multipart/related; boundary=$boundary", multipart)
+    }
+
+    fun delete(id: String) {
+        request("DELETE", "$API/files/${Uri.encode(id)}")
+    }
+
     fun upload(device: String, replicas: List<Replica>, changes: SetupChangeSet) {
         val name = "$PREFIX$device.json"
         val previous = replicas.firstOrNull { it.name == name }
@@ -80,6 +110,7 @@ internal class DriveSetup(private val token: String) {
             }
             val status = connection.responseCode
             if (status !in 200..299) throw DriveSetupError(status)
+            if (status == 204) return ""
             return connection.inputStream.use { input ->
                 val output = ByteArrayOutputStream()
                 val buffer = ByteArray(8192)
@@ -100,8 +131,11 @@ internal class DriveSetup(private val token: String) {
         const val API = "https://www.googleapis.com/drive/v3"
         const val UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
         const val PREFIX = "tapwell-setup-"
-        const val MAX_BYTES = 1024 * 1024
+        const val BACKUP_PREFIX = "tapwell-backup-"
+        const val MAX_BYTES = MAX_BACKUP_BYTES + 64 * 1024
     }
 }
+
+internal data class DriveBackupInfo(val id: String, val name: String, val created: Long, val size: Long)
 
 internal class DriveSetupError(val status: Int) : IOException("Drive request failed (HTTP $status)")
