@@ -45,6 +45,14 @@
             android:name=".ReminderSoundProvider"
             android:authorities="${applicationId}.reminder-sound"
             android:exported="true" />
+        <!-- Share cards: read-only access to Tapwell's own share cache, granted per share. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.share"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/share_paths" />
+        </provider>
         <activity android:name=".MainActivity" android:exported="true" />
         <activity android:name=".WaterPrivacyActivity" android:exported="true">
             <intent-filter>

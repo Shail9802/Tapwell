@@ -4,7 +4,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
-import android.text.format.DateUtils
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -72,7 +71,7 @@ internal fun WaterHealthDialog(activity: MainActivity, dismiss: () -> Unit) {
                 } else Text("Health Connect: write water intake only. Samsung Health shows these entries only if it supports importing hydration.")
                 Text("Only new Water drinks confirmed after connection are exported. Old daily totals are not backfilled. Your configured serving size is saved with each drink.")
                 if (pending > 0) Text("$pending drinks waiting for their selected destination")
-                if (lastExport > 0) Text("Last sent to $name ${DateUtils.getRelativeTimeSpanString(lastExport)}")
+                if (lastExport > 0) Text("Last sent to $name ${timeAgo(lastExport)}")
                 if (status.busy) Text("Working with $name…")
                 status.message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
                 Text("Samsung Health", style = MaterialTheme.typography.titleSmall)

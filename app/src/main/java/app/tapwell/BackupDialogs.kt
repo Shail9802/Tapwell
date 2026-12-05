@@ -61,7 +61,7 @@ internal fun BackupDialog(activity: MainActivity, dismiss: () -> Unit) {
         text = {
             Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Backups include your tags, settings, habit logs, today’s progress, water history, activity counts and sleep diary. Nothing is backed up or restored unless you tap a button here.")
+                Text("Backups include your tags, settings, habit logs, today’s progress, streaks and badges, water history, activity counts and sleep diary. Nothing is backed up or restored unless you tap a button here.")
                 Text("Google Drive", style = MaterialTheme.typography.titleSmall)
                 if (user == null) {
                     Text("Sign in to keep private backups in your Google Drive’s hidden Tapwell folder. You can still use backup files without an account.",
@@ -69,7 +69,7 @@ internal fun BackupDialog(activity: MainActivity, dismiss: () -> Unit) {
                     FilledTonalButton(enabled = available && !busy, onClick = activity::signInWithGoogle) { Text("Sign in with Google") }
                 } else {
                     Text(user.email, style = MaterialTheme.typography.bodyMedium)
-                    Text(if (last > 0) "Last Drive backup ${DateUtils.getRelativeTimeSpanString(last)}" else "No Drive backup from this phone yet.",
+                    Text(if (last > 0) "Last Drive backup ${timeAgo(last)}" else "No Drive backup from this phone yet.",
                         style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilledTonalButton(enabled = !busy, onClick = { activity.driveAction(DriveOperation.BACKUP) }) { Text("Back up now") }
@@ -124,7 +124,7 @@ private fun DriveBackupPicker(activity: MainActivity, backups: List<DriveBackupI
                         onClick = { activity.restoreFromDrive(info) }) {
                         Column(Modifier.fillMaxWidth()) {
                             Text(backupDate(activity, info.created), style = MaterialTheme.typography.bodyLarge)
-                            Text("${DateUtils.getRelativeTimeSpanString(info.created)} · ${(info.size + 1023) / 1024} KB",
+                            Text("${timeAgo(info.created).replaceFirstChar { it.uppercase() }} · ${(info.size + 1023) / 1024} KB",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
@@ -250,3 +250,8 @@ private fun ModeOption(selected: Boolean, title: String, detail: String, onSelec
         }
     }
 }
+
+/** "just now" for the first minute, where Android would say "0 minutes ago". */
+internal fun timeAgo(time: Long, now: Long = System.currentTimeMillis()): String =
+    if (now - time in 0 until DateUtils.MINUTE_IN_MILLIS) "just now"
+    else DateUtils.getRelativeTimeSpanString(time, now, DateUtils.MINUTE_IN_MILLIS).toString()

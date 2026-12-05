@@ -10,6 +10,10 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 
 /** Confirms an early or manual log, with a scanned tag when the habit requires one. */
 class HabitTapActivity : ComponentActivity() {
@@ -38,6 +42,11 @@ class HabitTapActivity : ComponentActivity() {
         }
         setContent {
             TapTheme {
+                var celebrating by remember { mutableStateOf(false) }
+                if (celebrating) {
+                    Celebration(this, store, onDone = ::finish)
+                    return@TapTheme
+                }
                 AlertDialog(
                     onDismissRequest = ::finish,
                     title = { Text(title) },
@@ -50,7 +59,13 @@ class HabitTapActivity : ComponentActivity() {
                                     source = if (tag != null) HabitLogSource.NFC else HabitLogSource.APP
                                 )) {
                                 Reminders.reconcile(this)
-                                Toast.makeText(this, if (habit == Habit.WATER) "Drink logged" else "Habit logged", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(this, (if (habit == Habit.WATER) "Drink logged" else "Habit logged") +
+                                    streakNotice(store, habit), Toast.LENGTH_SHORT).show()
+                                // A goal reached or badge earned is celebrated here before the prompt closes.
+                                if (store.progress().hasCelebration(localDay(System.currentTimeMillis(), java.time.ZoneId.systemDefault()))) {
+                                    celebrating = true
+                                    return@TextButton
+                                }
                             } else {
                                 Toast.makeText(this, "This request can no longer log the habit.", Toast.LENGTH_SHORT).show()
                             }

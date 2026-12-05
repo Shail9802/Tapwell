@@ -60,6 +60,7 @@ Normal habit completion flows from a reminder, widget or explicit habit confirma
 | --- | --- |
 | Focus list, paired tags, habit settings, chime, wallpaper-color preference, work rules/coordinates, quiet hours, meal times, units, daily caps, sleep preferences | Local; included in explicit backups (Tags/Settings) |
 | Habit logs, today's progress, activity counts, water-event journal, sleep diary | Local; included in explicit backups (History). Merge restores combine logs/events by id and take per-count maxima; today's progress is restored only from a same-day backup and never summed |
+| Streaks and badges (`habit_progress`) | Local; updated only inside `Store.logHabit` from confirmed completions; first built from kept logs (no celebration). Included in backups (History); merge takes maxima, the later streak and the earliest badge time, and restored badges and goals are never celebrated again. A daily goal is flagged for one celebration on the completion that first meets it; flags from earlier days are dropped. Share cards are drawn into `cache/shared/` and exposed only through the non-exported `FileProvider` with a per-share read grant |
 | Reminder timers other than today's due time, active unlock/removal deadlines | Device-local; never backed up |
 | Widget choices, Android permissions/admin status, Google profile, launcher alias | Device-local; never backed up |
 | Active sleep session | Separate local sleep storage; never backed up or exported |

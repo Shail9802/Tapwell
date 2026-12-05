@@ -393,8 +393,14 @@ internal class Store private constructor(context: Context) {
             early = early
         )
         val next = completeHabit(current, settings, state, now, manualTracking)
+        val active = habits().filter { habitReady(it, habitSettings(it)) }.mapTo(HashSet()) { it.id }
+        val progress = progress().recordCompletion(
+            current.id, localDay(now, ZoneId.systemDefault()), logEntry.millilitres, withTag = tag != null,
+            dayComplete = current != Habit.WATER || next.loggedMl >= settings.goalMl, activeHabits = active, now = now
+        )
         val edit = prefs.edit().putHabit(current, next).putActivity(current.id, counts, now)
             .putString("habit_logs", encodeHabitLogs(retainHabitLogs(habitLogs() + logEntry, now)))
+            .putString(PROGRESS_KEY, encodeProgress(progress))
         if (current == Habit.WATER) {
             val event = newWaterEvent(now, settings.servingMl, waterExportEnabled(), waterDestination())
             edit.putString("water_events", encodeWaterEvents(retainWaterEvents(waterEvents(), now) + event))
@@ -405,6 +411,23 @@ internal class Store private constructor(context: Context) {
     }
 
     fun habitLogs(): List<HabitLogEntry> = decodeHabitLogs(prefs.getString("habit_logs", "[]")!!)
+
+    /** Lifetime streaks and badges; started from the kept logs the first time it's read. */
+    fun progress(): HabitProgress {
+        prefs.getString(PROGRESS_KEY, null)?.let { encoded ->
+            runCatching { decodeProgress(encoded) }.getOrNull()?.let { return it }
+        }
+        val built = progressFromLogs(habitLogs(), habitSettings(Habit.WATER).goalMl, System.currentTimeMillis())
+        prefs.edit().putString(PROGRESS_KEY, encodeProgress(built)).apply()
+        return built
+    }
+
+    fun markCelebrated() {
+        val progress = progress()
+        if (progress.unseen.isNotEmpty() || progress.goalsReached.isNotEmpty()) {
+            prefs.edit().putString(PROGRESS_KEY, encodeProgress(progress.celebrated())).apply()
+        }
+    }
 
     fun waterEvents(): List<WaterEvent> = decodeWaterEvents(prefs.getString("water_events", "[]")!!)
 
@@ -509,6 +532,7 @@ internal class Store private constructor(context: Context) {
         remove("${key}_wall").remove("${key}_elapsed").remove("${key}_boot")
 
     companion object {
+        const val PROGRESS_KEY = "habit_progress"
         private var instance: Store? = null
         fun get(context: Context): Store = instance ?: Store(context.applicationContext).also { instance = it }
     }

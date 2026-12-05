@@ -312,7 +312,7 @@ internal abstract class TapActivity : ComponentActivity() {
                     Habit.WATER -> "${waterAmount(this, store.habitSettings(habit).servingMl)} logged"
                     Habit.STAND -> "Stand break logged"
                     else -> "${habit.title} marked done"
-                })
+                } + streakNotice(store, habit))
             }
             onSuccess()
             return null

@@ -38,6 +38,7 @@ internal class ReminderActivity : TapActivity() {
     private val keyguard by lazy { getSystemService(KeyguardManager::class.java) }
     private var queue by mutableStateOf<List<String>>(emptyList())
     private var unlocked by mutableStateOf(false)
+    private var celebrating by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,7 +47,11 @@ internal class ReminderActivity : TapActivity() {
             finish()
             return
         }
-        setContent { TapTheme { Prompt() } }
+        setContent {
+            TapTheme {
+                if (celebrating) Celebration(this, store, onDone = { celebrating = false; advance() }) else Prompt()
+            }
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -74,8 +79,19 @@ internal class ReminderActivity : TapActivity() {
     }
 
     private fun next() {
-        if (queue.firstOrNull()?.startsWith(TEST_PREFIX) == true) Reminders.cancelTest(this)
+        val test = queue.firstOrNull()?.startsWith(TEST_PREFIX) == true
+        if (test) Reminders.cancelTest(this)
         cancelScan()
+        // Celebrate a goal or badge here when the phone is unlocked; on the lock screen it waits for the app.
+        if (!test && !keyguard.isDeviceLocked &&
+            store.progress().hasCelebration(localDay(System.currentTimeMillis(), java.time.ZoneId.systemDefault()))) {
+            celebrating = true
+            return
+        }
+        advance()
+    }
+
+    private fun advance() {
         if (queue.size < 2) finishAndRemoveTask() else queue = queue.drop(1)
     }
 

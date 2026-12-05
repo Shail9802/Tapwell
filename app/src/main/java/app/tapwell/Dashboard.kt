@@ -160,6 +160,7 @@ internal fun Dashboard(activity: MainActivity) {
     tagSlot?.let { ManageTagsDialog(activity, it, dismiss = { tagSlot = null }) }
     activity.Scanner()
     activity.pendingRestore?.let { file -> RestoreDialog(activity, file, dismiss = { activity.pendingRestore = null }) }
+    if (activity.pendingRestore == null) Celebration(activity, store)
 }
 
 @Composable
@@ -389,11 +390,16 @@ private fun HabitsPage(
 ) {
     val store = activity.store
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var achievements by rememberSaveable { mutableStateOf(false) }
+    val revision by store.revision.collectAsState()
+    val progress = remember(revision) { store.progress() }
     PageHeading("Habits", "Small routines, one tap at a time.")
     FilledTonalButton(onClick = { editingId = "" }) {
         TapIcon(Symbol.PLUS)
         Text("Add habit", Modifier.padding(start = 4.dp))
     }
+    AchievementsSummary(progress, onOpen = { achievements = true })
+    if (achievements) AchievementsSheet(activity, store, now, dismiss = { achievements = false })
     if (!notify || !alarms) {
         Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = MaterialTheme.shapes.large) {
             ListItem(
@@ -503,6 +509,8 @@ private fun HabitCard(activity: MainActivity, habit: Habit, now: Long, onConfigu
         }
         val revision by store.revision.collectAsState()
         val today = localDay(now, zone)
+        val stats = remember(revision, habit.id) { store.progress().stats(habit.id) }
+        HabitStreak(activity, habit, stats, today)
         val todayEntries = remember(revision, today, habit.id) {
             habitLogDays(store.habitLogs().filter { it.habitId == habit.id }).firstOrNull { it.date == today }?.entries.orEmpty()
         }
@@ -565,7 +573,7 @@ private fun SetupPage(
     val googleUser = remember(revision) { activity.store.googleUser() }
     val lastBackup = remember(revision, googleSync) { activity.backups.lastDriveBackup() }
     SetupRow("Backup & restore",
-        if (lastBackup > 0) "Last Drive backup ${android.text.format.DateUtils.getRelativeTimeSpanString(lastBackup)}${googleUser?.let { " · ${it.email}" }.orEmpty()}"
+        if (lastBackup > 0) "Last Drive backup ${timeAgo(lastBackup)}${googleUser?.let { " · ${it.email}" }.orEmpty()}"
         else "Back up to Google Drive or a file, and restore when you choose.",
         "Open", lastBackup > 0) { googleSync = true }
     if (googleSync) BackupDialog(activity, dismiss = { googleSync = false })
