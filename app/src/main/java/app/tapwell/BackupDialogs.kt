@@ -61,8 +61,10 @@ internal fun BackupDialog(activity: MainActivity, dismiss: () -> Unit) {
         text = {
             Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Backups include your tags, settings, habit logs, today’s progress, streaks and badges, insights, logged meals, water history, activity counts and sleep diary. Nothing is backed up or restored unless you tap a button here.")
-                Text("Google Drive", style = MaterialTheme.typography.titleSmall)
+                Text("Nothing is backed up or restored until you tap a button here.")
+                Text("A backup holds your tags, settings, habit logs, today’s progress, streaks and badges, insights, logged meals, water history, activity counts and sleep diary.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                GroupLabel("Google Drive")
                 if (user == null) {
                     Text("Sign in to keep private backups in your Google Drive’s hidden Tapwell folder. You can still use backup files without an account.",
                         style = MaterialTheme.typography.bodyMedium)
@@ -81,7 +83,7 @@ internal fun BackupDialog(activity: MainActivity, dismiss: () -> Unit) {
                     Text("Drive keeps your 10 newest backups.", style = MaterialTheme.typography.bodySmall)
                 }
                 HorizontalDivider()
-                Text("Backup file", style = MaterialTheme.typography.titleSmall)
+                GroupLabel("Backup file")
                 Text("Save a copy anywhere you like, such as Downloads or another cloud app. Backup files aren’t encrypted: they contain your habits, water history and saved work location, so keep them private.",
                     style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -96,12 +98,14 @@ internal fun BackupDialog(activity: MainActivity, dismiss: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall)
                 Text("Active unlocks, removal timers, widgets and Android permissions stay on each phone and aren’t restored.",
                     style = MaterialTheme.typography.bodySmall)
-                if (user != null) TextButton(enabled = !busy, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp), onClick = {
-                    activity.lifecycleScope.launch { center.signOut() }
-                }) { Text("Sign out of Google") }
-                TextButton(contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp), onClick = {
-                    activity.openSettings(Intent(Intent.ACTION_VIEW, Uri.parse("https://shail9802.github.io/Tapwell/privacy.html")))
-                }) { Text("Privacy policy") }
+                ActionList {
+                    if (user != null) ActionRow("Sign out of Google", "Drive backups stop until you sign in again", enabled = !busy) {
+                        activity.lifecycleScope.launch { center.signOut() }
+                    }
+                    ActionRow("Privacy policy", "Opens in your browser") {
+                        activity.openSettings(Intent(Intent.ACTION_VIEW, Uri.parse("https://shail9802.github.io/Tapwell/privacy.html")))
+                    }
+                }
             }
         },
         confirmButton = { TextButton(onClick = dismiss) { Text("Close") } }
@@ -182,7 +186,7 @@ internal fun RestoreDialog(activity: MainActivity, file: BackupFile, dismiss: ()
                             "${summary.waterEvents} water ${if (summary.waterEvents == 1) "drink" else "drinks"}",
                             if (summary.todayProgress) "today’s progress" else null
                         ).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
-                        Text("1. What to restore", style = MaterialTheme.typography.titleSmall)
+                        GroupLabel("1. What to restore")
                         BackupPart.entries.forEach { part ->
                             val present = part in summary.parts
                             Row(Modifier.fillMaxWidth().toggleable(parts[part] == true, enabled = present, role = Role.Checkbox) { parts[part] = it },
@@ -195,7 +199,7 @@ internal fun RestoreDialog(activity: MainActivity, file: BackupFile, dismiss: ()
                                 }
                             }
                         }
-                        Text("2. How to restore", style = MaterialTheme.typography.titleSmall)
+                        GroupLabel("2. How to restore")
                         ModeOption(mode == RestoreMode.MERGE, "Merge (recommended)",
                             "Adds what’s missing and combines history. You choose where this phone and the backup differ.") { mode = RestoreMode.MERGE }
                         ModeOption(mode == RestoreMode.REPLACE, "Replace",

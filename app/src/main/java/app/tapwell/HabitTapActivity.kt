@@ -31,14 +31,14 @@ class HabitTapActivity : ComponentActivity() {
         val title = when (habit) {
             Habit.WATER -> "Log a drink?"
             Habit.STAND -> "Log a stand break?"
-            else -> "Log ${habit.title}?"
+            else -> "Mark ${habit.title} done?"
         }
         val detail = when {
             !settings.enabled && habit == Habit.WATER -> "Add ${waterAmount(this, settings.servingMl)} to today’s total with reminders off."
-            !settings.enabled -> "Log this habit with reminders off."
-            habit != Habit.WATER -> "Mark this habit done and restart its reminder interval."
+            !settings.enabled -> "This logs it now. Its reminders stay off."
+            habit != Habit.WATER -> "This logs it now and restarts its reminder timer."
             store.habitState(habit).loggedMl + settings.servingMl >= settings.goalMl -> "Add ${waterAmount(this, settings.servingMl)} to today’s total."
-            else -> "Add ${waterAmount(this, settings.servingMl)} and restart your water reminder interval."
+            else -> "Add ${waterAmount(this, settings.servingMl)} and restart your water reminder timer."
         }
         setContent {
             TapTheme {
@@ -59,7 +59,7 @@ class HabitTapActivity : ComponentActivity() {
                                     source = if (tag != null) HabitLogSource.NFC else HabitLogSource.APP
                                 )) {
                                 Reminders.reconcile(this)
-                                Toast.makeText(this, (if (habit == Habit.WATER) "Drink logged" else "Habit logged") +
+                                Toast.makeText(this, (if (habit == Habit.WATER) "Drink logged" else "${habit.title} logged") +
                                     streakNotice(store, habit), Toast.LENGTH_SHORT).show()
                                 // A goal reached or badge earned is celebrated here before the prompt closes.
                                 if (store.progress().hasCelebration(localDay(System.currentTimeMillis(), java.time.ZoneId.systemDefault()))) {
@@ -70,7 +70,7 @@ class HabitTapActivity : ComponentActivity() {
                                 Toast.makeText(this, "This request can no longer log the habit.", Toast.LENGTH_SHORT).show()
                             }
                             finish()
-                        }) { Text(if (habit == Habit.WATER) "Log drink" else "Log habit") }
+                        }) { Text(when (habit) { Habit.WATER -> "Log drink"; Habit.STAND -> "Log break"; else -> "Mark done" }) }
                     },
                     dismissButton = { TextButton(onClick = ::finish) { Text("Cancel") } }
                 )

@@ -45,7 +45,8 @@ internal data class ChartMetric(val count: ActivityCount, val label: String, val
 internal fun ActivityChart(
     title: String,
     history: Map<LocalDate, Map<String, Map<ActivityCount, Int>>>,
-    metrics: List<ChartMetric>
+    metrics: List<ChartMetric>,
+    footnote: String? = null
 ) {
     val dates = history.keys.toList()
     val values = remember(history, metrics) {
@@ -58,7 +59,7 @@ internal fun ActivityChart(
             if (dates.size == 1) {
                 for ((index, metric) in metrics.withIndex()) {
                     val count = values.single()[index]
-                    val fraction by animateFloatAsState(count.toFloat() / peak, spring(dampingRatio = 1f, stiffness = 160f), label = "activity count")
+                    val fraction by animateFloatAsState(count.toFloat() / peak, TapMotion.calmSlow(), label = "activity count")
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(metric.label, style = MaterialTheme.typography.bodyMedium)
@@ -75,11 +76,11 @@ internal fun ActivityChart(
             } else {
                 var selected by remember(dates) { mutableStateOf(dates.lastIndex) }
                 val dayLabel = remember { DateTimeFormatter.ofPattern("EEE") }
-                val fullLabel = remember { DateTimeFormatter.ofPattern("EEEE, MMM d") }
+                val fullLabel = LongDate
                 Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                     for ((index, date) in dates.withIndex()) {
                         val isSelected = index == selected
-                        val selectionColor by animateColorAsState(if (isSelected) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent, label = "activity selection")
+                        val selectionColor by animateColorAsState(if (isSelected) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent, TapMotion.fastEffects(), label = "activity selection")
                         Column(
                             Modifier.weight(1f).clip(MaterialTheme.shapes.small)
                                 .background(selectionColor)
@@ -98,7 +99,7 @@ internal fun ActivityChart(
                                     verticalAlignment = Alignment.Bottom
                                 ) {
                                     for ((metricIndex, metric) in metrics.withIndex()) {
-                                        val height by animateFloatAsState(values[index][metricIndex].toFloat() / peak, spring(dampingRatio = 1f, stiffness = 160f), label = "activity bar")
+                                        val height by animateFloatAsState(values[index][metricIndex].toFloat() / peak, TapMotion.calmSlow(), label = "activity bar")
                                         Box(
                                             Modifier.weight(1f).fillMaxHeight(height)
                                                 .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
@@ -120,6 +121,9 @@ internal fun ActivityChart(
                         }
                     }
                 }
+            }
+            footnote?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

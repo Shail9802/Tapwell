@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -141,9 +142,9 @@ internal class ReminderActivity : TapActivity() {
                 ) {
                     Text(
                         when {
-                            test -> "TEST REMINDER"
-                            queue.size > 1 -> "HABIT REMINDER · ${queue.size} WAITING"
-                            else -> "HABIT REMINDER"
+                            test -> "Test reminder"
+                            queue.size > 1 -> "Habit reminder · ${queue.size - 1} more waiting"
+                            else -> "Habit reminder"
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
@@ -169,8 +170,8 @@ internal class ReminderActivity : TapActivity() {
                             test -> "This preview tests the alert. Your habit and timer stay as they are."
                             habit == Habit.WATER -> "Drink ${waterAmount(this@ReminderActivity, settings?.servingMl ?: 250)}, then hold your phone near your Water tag."
                             habit == Habit.STAND -> "Stand up, then hold your phone near your Stand tag."
-                            needsNfc -> "Hold the back of your phone near the paired tag."
-                            else -> "Mark this habit done to restart the timer."
+                            needsNfc -> "Hold the back of your phone near a paired tag."
+                            else -> "Mark it done when you’ve finished."
                         },
                         textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -196,7 +197,7 @@ internal class ReminderActivity : TapActivity() {
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary
                             )
-                            TextButton(onClick = ::scanQrCode) { Text("Scan QR code instead") }
+                            OutlinedButton(onClick = ::scanQrCode, modifier = Modifier.fillMaxWidth()) { Text("Scan QR code instead") }
                         }
                         active && test -> Button(onClick = ::next, modifier = Modifier.fillMaxWidth()) { Text("Done") }
                         active -> Button(
@@ -207,7 +208,7 @@ internal class ReminderActivity : TapActivity() {
                     TextButton(onClick = ::next, modifier = Modifier.fillMaxWidth()) {
                         Text(when {
                             queue.size > 1 -> "Next reminder"
-                            active && !test && habit == Habit.WATER -> "Keep reminder"
+                            active && !test -> "Not now"
                             else -> "Close"
                         })
                     }

@@ -39,16 +39,16 @@ internal object NfcAutomation {
     }
 
     fun unavailableReason(context: Context): String? {
-        if (NfcAdapter.getDefaultAdapter(context) == null) return "This device has no NFC adapter."
-        if (Build.VERSION.SDK_INT < 36) return "Direct control requires Android 16 or later."
+        if (NfcAdapter.getDefaultAdapter(context) == null) return "Not available: this phone has no NFC"
+        if (Build.VERSION.SDK_INT < 36) return "Not available: needs Android 16 or later"
         val policy = context.getSystemService(DevicePolicyManager::class.java)
         val systemApp = context.applicationInfo.flags and
             (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
         if (!systemApp && !policy.isDeviceOwnerApp(context.packageName) && !policy.isProfileOwnerApp(context.packageName)) {
-            return "Android requires Tapwell to be a system app or a managed-device owner app for direct control."
+            return "Not available on this phone"
         }
         if (context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) != PackageManager.PERMISSION_GRANTED) {
-            return "The device administrator must grant Tapwell the secure-settings permission."
+            return "Not available: your phone’s administrator must allow it"
         }
         return null
     }
@@ -84,41 +84,38 @@ internal fun NfcAutomationDialog(activity: MainActivity, dismiss: () -> Unit) {
                 Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Samsung Modes and Routines", style = MaterialTheme.typography.titleSmall)
-                Text("Create a routine in Samsung’s app to turn NFC on for Tapwell.")
-                Text("In Routines, add a routine with Notification received from Tapwell as the condition and NFC On as the action. Allow notification access if Samsung asks.")
-                Text("You can also use App opened → Tapwell for scans started inside the app. Available conditions and actions depend on your One UI version.")
-                TextButton(onClick = {
-                    activity.openSettings(routines ?: Intent(Settings.ACTION_SETTINGS))
-                }) { Text(if (routines != null) "Open Modes and Routines" else "Open Android settings") }
-                TextButton(onClick = activity::requestNotifications) { Text("Tapwell notification settings") }
-                HorizontalDivider()
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Direct NFC control", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                    Switch(
-                        checked = enabled,
-                        enabled = reason == null || enabled,
-                        onCheckedChange = {
-                            enabled = it
-                            NfcAutomation.save(activity, it)
-                            result = null
-                        }
-                    )
+                Text("Tapwell can’t switch NFC on by itself on most phones. A Samsung routine can do it for you.",
+                    style = MaterialTheme.typography.bodyMedium)
+                GroupLabel("Samsung routine")
+                Text("In Modes and Routines, add a routine:\n" +
+                    "1. If: Notification received → Tapwell\n" +
+                    "2. Then: NFC → On\n" +
+                    "Add App opened → Tapwell too, for scans you start in the app. Options vary by One UI version.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                ActionList {
+                    ActionRow(if (routines != null) "Open Modes and Routines" else "Open Android settings", "Create the routine there") {
+                        activity.openSettings(routines ?: Intent(Settings.ACTION_SETTINGS))
+                    }
+                    ActionRow("Tapwell notifications", "The routine needs them turned on", onClick = activity::requestNotifications)
                 }
-                Text("Turn NFC on when an NFC reminder is posted or a tag scanner opens. This setting applies to this phone.")
-                if (reason != null) Text(reason, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("Android offers this control to system and managed-device owner apps with secure-settings permission. An ordinary installation can use the Samsung routine above.")
-                Text("Review device-admin status in Setup → Device administration. Standard device-admin activation alone does not unlock direct NFC control.")
+                GroupLabel("Direct control")
+                SwitchRow("Turn NFC on automatically", enabled,
+                    detail = reason ?: "When an NFC reminder arrives or a scanner opens",
+                    enabled = reason == null || enabled) {
+                    enabled = it
+                    NfcAutomation.save(activity, it)
+                    result = null
+                }
+                if (reason != null) Text("Only system apps and company-managed phones get this. Use the Samsung routine instead.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (enabled && reason == null) {
-                    TextButton(onClick = {
+                    ActionRow("Try turning NFC on") {
                         result = if (NfcAutomation.enableIfNeeded(activity)) "NFC is on or starting."
                             else "Android could not turn NFC on. Open NFC settings to enable it."
-                    }) { Text("Try enabling NFC") }
+                    }
                 }
                 result?.let { Text(it) }
-                TextButton(onClick = { activity.openSettings(Intent(Settings.ACTION_NFC_SETTINGS)) }) {
-                    Text("Open NFC settings")
-                }
+                ActionRow("NFC settings", "Turn NFC on yourself") { activity.openSettings(Intent(Settings.ACTION_NFC_SETTINGS)) }
             }
         },
         confirmButton = { TextButton(onClick = dismiss) { Text("Done") } }

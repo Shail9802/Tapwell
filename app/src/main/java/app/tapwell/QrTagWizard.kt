@@ -94,11 +94,11 @@ internal fun QrTagWizard(activity: MainActivity, slot: TagSlot, dismiss: () -> U
                                 if (uri != null) shareQrTagImage(activity, uri) else activity.notice("Couldn’t save the image")
                             }) { Text("Print or share") }
                         }
-                        TextButton(onClick = {
+                        ActionRow("Copy code for a Tagfold tag", "Paste it into the Tagfold app") {
                             activity.getSystemService(ClipboardManager::class.java)
                                 .setPrimaryClip(ClipData.newPlainText("Tapwell tag", code))
                             activity.notice("Code copied for Tagfold")
-                        }) { Text("Copy code for a Tagfold tag") }
+                        }
                     }
                     QrStep.CHECK -> {
                         Text("Scan the printed or displayed code with Tapwell. This checks it’s readable, then pairs it.")
@@ -118,7 +118,7 @@ internal fun QrTagWizard(activity: MainActivity, slot: TagSlot, dismiss: () -> U
                                 }
                             }
                         }) { Text("Scan QR code") }
-                        TextButton(onClick = { pair(ScannedTag(null, code)) }) { Text("Pair without scanning") }
+                        ActionRow("Pair without scanning", "Test the code later from any Scan tag button") { pair(ScannedTag(null, code)) }
                     }
                 }
             }

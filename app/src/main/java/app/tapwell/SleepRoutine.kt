@@ -1,7 +1,14 @@
 package app.tapwell
 
 import android.content.Context
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -53,120 +60,202 @@ internal class SleepStore(context: Context) {
 }
 
 internal fun sleepClock(minute: Int) = "%02d:%02d".format(minute / 60, minute % 60)
-private fun parseSleepClock(text: String): Int? {
-    val parts = text.split(":")
-    if (parts.size != 2) return null
-    val hour = parts[0].toIntOrNull() ?: return null
-    val minute = parts[1].toIntOrNull() ?: return null
-    return if (hour in 0..23 && minute in 0..59) hour * 60 + minute else null
-}
-
 @Composable
 internal fun SleepRoutine(activity: MainActivity, now: Long) {
     val sleep = remember { SleepStore(activity) }
     var revision by remember { mutableStateOf(0) }
-    var configure by remember { mutableStateOf(!sleep.configured()) }
+    var configure by remember { mutableStateOf(false) }
     var checkIn by remember { mutableStateOf(false) }
     var clear by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf(false) }
     var options by remember { mutableStateOf(false) }
     val nights = remember(revision) { sleep.nights() }
+    val configured = remember(revision) { sleep.configured() }
     val zone = ZoneId.systemDefault()
     val suggestion = remember(revision) { suggestSleep(sleep.age(), sleep.wake(), nights, zone) }
-    PageHeading("Sleep", "Build a steadier sleep routine.")
-    UiSection("Tonight’s plan") {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Column { Text("Bedtime", style = MaterialTheme.typography.labelMedium); Text(clockText(activity, suggestion.bedtime), style = MaterialTheme.typography.headlineSmall) }
-                Column { Text("Wake up", style = MaterialTheme.typography.labelMedium); Text(clockText(activity, suggestion.wake), style = MaterialTheme.typography.headlineSmall) }
+    val colors = MaterialTheme.colorScheme
+    fun refresh() { revision++; Reminders.reconcile(activity) }
+    fun clockAt(time: Long) = clockText(activity, Instant.ofEpochMilli(time).atZone(zone).let { it.hour * 60 + it.minute })
+
+    UiSection("Tonight’s plan", action = {
+        Box {
+            IconButton(onClick = { options = true }) {
+                Icon(androidx.compose.ui.res.painterResource(Symbol.MORE.drawable), contentDescription = "Sleep plan options")
             }
-            Text("${durationText(suggestion.duration * MINUTE)} target · Wind down ${clockText(activity, Math.floorMod(suggestion.bedtime - 30, 1440))}", style = MaterialTheme.typography.bodyMedium)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = { configure = true }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) { Text("Edit schedule") }
-                androidx.compose.foundation.layout.Box {
-                    TextButton(onClick = { options = true }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) { Text("Options") }
-                    DropdownMenu(options, { options = false }) {
-                        DropdownMenuItem(text = { Text("About this plan") }, onClick = { details = true; options = false })
-                        DropdownMenuItem(text = { Text("Apply to quiet hours") }, onClick = {
-                            activity.store.saveQuietHours(QuietHours(true, suggestion.bedtime, suggestion.wake))
-                            Reminders.reconcile(activity); options = false; activity.notice("Quiet hours updated")
-                        })
-                        DropdownMenuItem(text = { Text("Manage sleep data") }, onClick = { clear = true; options = false })
+            DropdownMenu(options, { options = false }) {
+                DropdownMenuItem(text = { Text("Edit plan") }, onClick = { configure = true; options = false })
+                DropdownMenuItem(text = { Text("Use as quiet hours") }, onClick = {
+                    activity.store.saveQuietHours(QuietHours(true, suggestion.bedtime, suggestion.wake))
+                    Reminders.reconcile(activity); options = false
+                    activity.notice("Quiet hours set to ${clockText(activity, suggestion.bedtime)}–${clockText(activity, suggestion.wake)}")
+                })
+                DropdownMenuItem(text = { Text("How this plan works") }, onClick = { details = true; options = false })
+                DropdownMenuItem(text = { Text("Delete sleep data") }, onClick = { clear = true; options = false })
+            }
+        }
+    }) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            SleepTime("Bedtime", clockText(activity, suggestion.bedtime), Modifier.weight(1f))
+            SleepTime("Wake up", clockText(activity, suggestion.wake), Modifier.weight(1f))
+        }
+        Text("Wind down at ${clockText(activity, Math.floorMod(suggestion.bedtime - 30, 1440))} · aim for ${spanText(suggestion.duration)} in bed",
+            style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        if (!configured) {
+            Text("This starting plan assumes age 25 and a 7:00 AM wake-up. Set your own to make it fit you.",
+                style = MaterialTheme.typography.bodyMedium)
+            OutlinedButton(onClick = { configure = true }) { Text("Set your wake-up time") }
+        }
+        if (sleep.start() == 0L) {
+            ExpressiveAction(onClick = { sleep.begin(now, zone); refresh() }, modifier = Modifier.fillMaxWidth()) { Text("Start bedtime") }
+            if (activity.store.hasTags(TagRole.FOCUS.slot)) ActionRow("Start with your Focus tag", "Scan it as your bedtime cue") {
+                activity.scanRole(TagRole.FOCUS, "Scan your Focus tag", "Scan a paired Focus tag to start bedtime.") {
+                    sleep.begin(System.currentTimeMillis(), zone); refresh()
+                }
+            }
+            Text("Reminders stay quiet from when you start until your wake-up time.",
+                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        } else {
+            Surface(color = colors.secondaryContainer, shape = MaterialTheme.shapes.medium) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Bedtime since ${clockAt(sleep.start())}", style = MaterialTheme.typography.titleMedium)
+                    Text("Reminders are quiet until ${clockAt(sleep.quietUntil())}. Tapwell logs time in bed, not measured sleep.",
+                        style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            ExpressiveAction(onClick = { checkIn = true }, modifier = Modifier.fillMaxWidth()) { Text("I’m up · check in") }
+            ActionList {
+                ActionRow("Quiet 1 more hour", "Keep reminders paused a little longer") { sleep.extend(now); refresh() }
+                ActionRow("Cancel bedtime", "Started by mistake? Nothing is logged.") { sleep.cancel(); refresh() }
+            }
+        }
+    }
+    UiSection("Last 7 nights") {
+        val recent = nights.takeLast(7)
+        if (recent.isEmpty()) {
+            Text("No nights logged yet. Start bedtime tonight, then check in when you wake up.",
+                style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        } else {
+            SleepBars(recent, zone)
+            recent.reversed().forEachIndexed { index, night ->
+                if (index > 0) HorizontalDivider(color = colors.outlineVariant)
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(Instant.ofEpochMilli(night.end).atZone(zone).format(nightDate), Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyLarge)
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(spanText(night.minutes), style = MaterialTheme.typography.titleSmall)
+                        Text("Rested ${night.rested} of 5", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                     }
                 }
             }
-    if (sleep.start() == 0L) {
-        ExpressiveAction(onClick = { sleep.begin(now, zone); revision++; Reminders.reconcile(activity) }, modifier = Modifier.fillMaxWidth()) { Text("Start bedtime routine") }
-        if (activity.store.hasTags(TagRole.FOCUS.slot)) TextButton(onClick = {
-            activity.scanRole(TagRole.FOCUS, "Bedtime ritual", "Scan a paired Focus tag to begin quiet hours.") {
-                sleep.begin(System.currentTimeMillis(), zone); revision++; Reminders.reconcile(activity)
-            }
-        }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) { Text("Start with Focus tag") }
-    } else {
-        Text("Bedtime routine active. This records time in bed, not measured sleep.")
-        ExpressiveAction(onClick = { checkIn = true }) { Text("Morning check-in") }
-        TextButton(onClick = { sleep.extend(now); revision++; Reminders.reconcile(activity) }) { Text("Keep quiet for another hour") }
-        TextButton(onClick = { sleep.cancel(); revision++; Reminders.reconcile(activity) }) { Text("Cancel this session") }
-    }
-    }
-    UiSection("Last seven nights") {
-    val recent = nights.takeLast(7)
-    val color = MaterialTheme.colorScheme.primary
-    if (recent.isNotEmpty()) Canvas(Modifier.fillMaxWidth().height(110.dp)) {
-        recent.forEachIndexed { i, night ->
-            val width = size.width / 7
-            val height = size.height * (night.minutes / 720f).coerceIn(0f, 1f)
-            drawRect(color, Offset(i * width, size.height - height), Size(width * .65f, height))
         }
     }
-    if (recent.isEmpty()) Text("No nights logged yet. Complete a morning check-in to see your progress.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    recent.reversed().forEach {
-        Text("${Instant.ofEpochMilli(it.end).atZone(zone).toLocalDate()} · ${it.minutes / 60} h ${it.minutes % 60} min · Rested ${it.rested}/5")
-    }
-    }
-    if (details) AlertDialog(onDismissRequest = { details = false }, title = { Text("About your sleep plan") }, text = {
-        Text((if (suggestion.samples < 3) "The age-based starting target becomes personalised after three well-rested nights. " else "Your plan uses ${suggestion.samples} well-rested nights near your chosen wake time. ") +
-            "Earlier bedtimes advance by up to 15 minutes per step. A transition night may fall short of the duration target. This is a routine suggestion, not a sleep measurement or diagnosis.")
-    }, confirmButton = { TextButton(onClick = { details = false }) { Text("Done") } })
+    if (details) AlertDialog(onDismissRequest = { details = false }, title = { Text("How this plan works") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(if (suggestion.samples < 3) "Your plan starts from a target for your age. After three well-rested nights, it learns from your own diary."
+                else "Your plan uses ${suggestion.samples} well-rested nights near your wake-up time.")
+            Text("When it moves your bedtime earlier, it does so by up to 15 minutes at a time, so the first night of a change may be a little short.")
+            Text("This is a routine suggestion. It doesn’t measure sleep or diagnose anything.",
+                style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        }
+    }, confirmButton = { TextButton(onClick = { details = false }) { Text("Got it") } })
     if (configure) {
         var age by remember { mutableStateOf(sleep.age().toString()) }
-        var wake by remember { mutableStateOf(sleepClock(sleep.wake())) }
+        var wake by remember { mutableStateOf(sleep.wake()) }
         var pickWake by remember { mutableStateOf(false) }
         val validAge = age.toIntOrNull()?.takeIf { it in 13..100 }
-        val validWake = parseSleepClock(wake)
-        AlertDialog(onDismissRequest = { configure = false }, title = { Text("Your sleep goal") }, text = {
-            Column { OutlinedTextField(age, { age = it }, label = { Text("Age (13–100)") }); TextButton(onClick = { pickWake = true }) { Text("Wake up · ${clockText(activity, validWake ?: sleep.wake())}") } }
-        }, confirmButton = { TextButton(enabled = validAge != null && validWake != null, onClick = {
-            sleep.save(validAge!!, validWake!!); revision++; configure = false
+        AlertDialog(onDismissRequest = { configure = false }, title = { Text("Your sleep plan") }, text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Tapwell suggests a bedtime from your age and wake-up time, then adjusts it from nights you log.")
+                OutlinedTextField(
+                    age, { input -> if (input.length <= 3 && input.all(Char::isDigit)) age = input },
+                    label = { Text("Age") }, singleLine = true, isError = validAge == null,
+                    supportingText = { Text(if (validAge == null) "Enter an age from 13 to 100" else "Sets your starting sleep target") },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                TimeField("Wake up", clockText(activity, wake), Modifier.fillMaxWidth()) { pickWake = true }
+            }
+        }, confirmButton = { TextButton(enabled = validAge != null, onClick = {
+            sleep.save(validAge!!, wake); revision++; configure = false
         }) { Text("Save") } }, dismissButton = { TextButton(onClick = { configure = false }) { Text("Cancel") } })
-        if (pickWake) ClockDialog("Wake-up time", validWake ?: sleep.wake(), { pickWake = false }) { wake = sleepClock(it); pickWake = false }
+        if (pickWake) ClockDialog("Wake-up time", wake, { pickWake = false }) { wake = it; pickWake = false }
     }
     if (checkIn) {
-        var start by remember { mutableStateOf(sleepClock(Instant.ofEpochMilli(sleep.start()).atZone(zone).let { it.hour * 60 + it.minute })) }
-        var end by remember { mutableStateOf(sleepClock(Instant.ofEpochMilli(now).atZone(zone).let { it.hour * 60 + it.minute })) }
+        var start by remember { mutableStateOf(Instant.ofEpochMilli(sleep.start()).atZone(zone).let { it.hour * 60 + it.minute }) }
+        var end by remember { mutableStateOf(Instant.ofEpochMilli(now).atZone(zone).let { it.hour * 60 + it.minute }) }
         var rested by remember { mutableStateOf(3) }
         var pickTime by remember { mutableStateOf<String?>(null) }
-        val s = parseSleepClock(start)
-        val e = parseSleepClock(end)
         val endDay = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-        val endAt = e?.let { endDay.atStartOfDay().plusMinutes(it.toLong()).atZone(zone).toInstant().toEpochMilli() }
-        val startAt = s?.let { endDay.minusDays(if (e != null && it >= e) 1 else 0).atStartOfDay().plusMinutes(it.toLong()).atZone(zone).toInstant().toEpochMilli() }
-        AlertDialog(onDismissRequest = { checkIn = false }, title = { Text("Confirm your sleep") }, text = {
-            Column {
-                Text("Correct the estimated times. End date: $endDay. Start is the previous day when it is later than the end time.")
-                TextButton(onClick = { pickTime = "start" }) { Text("Fell asleep · ${clockText(activity, s ?: 0)}") }
-                TextButton(onClick = { pickTime = "end" }) { Text("Woke up · ${clockText(activity, e ?: 0)}") }
-                Text("How rested? $rested/5")
-                Slider(rested.toFloat(), { rested = it.toInt() }, valueRange = 1f..5f, steps = 3)
+        val endAt = endDay.atStartOfDay().plusMinutes(end.toLong()).atZone(zone).toInstant().toEpochMilli()
+        val startAt = endDay.minusDays(if (start >= end) 1 else 0).atStartOfDay().plusMinutes(start.toLong()).atZone(zone).toInstant().toEpochMilli()
+        val valid = start != end && endAt > startAt && endAt <= now
+        AlertDialog(onDismissRequest = { checkIn = false }, title = { Text("Good morning") }, text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Check the times, then say how rested you feel.")
+                TimeRangeFields(clockText(activity, start), clockText(activity, end),
+                    onStart = { pickTime = "start" }, onEnd = { pickTime = "end" }, startLabel = "In bed", endLabel = "Woke up")
+                if (!valid) Text(if (start == end) "Bed and wake-up times need to differ." else "Wake-up time can’t be later than now.",
+                    color = colors.error, style = MaterialTheme.typography.bodyMedium)
+                GroupLabel("How rested do you feel?")
+                ChoiceSegments((1..5).map { it to "$it" }, rested) { rested = it }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Exhausted", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                    Text("Fully rested", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                }
             }
-        }, confirmButton = { TextButton(enabled = s != e && startAt != null && endAt != null && endAt > startAt && endAt <= now, onClick = {
-            sleep.finish(startAt!!, endAt!!, rested); revision++; checkIn = false; Reminders.reconcile(activity)
+        }, confirmButton = { TextButton(enabled = valid, onClick = {
+            sleep.finish(startAt, endAt, rested); revision++; checkIn = false; Reminders.reconcile(activity)
         }) { Text("Save night") } }, dismissButton = { TextButton(onClick = { checkIn = false }) { Text("Cancel") } })
-        pickTime?.let { field -> ClockDialog(if (field == "start") "Fell asleep" else "Woke up", if (field == "start") s ?: 0 else e ?: 0, { pickTime = null }) {
-            if (field == "start") start = sleepClock(it) else end = sleepClock(it)
+        pickTime?.let { field -> ClockDialog(if (field == "start") "Went to bed" else "Woke up", if (field == "start") start else end, { pickTime = null }) {
+            if (field == "start") start = it else end = it
             pickTime = null
         } }
     }
-    if (clear) AlertDialog(onDismissRequest = { clear = false }, title = { Text("Delete sleep data?") }, text = { Text("Removes the local diary, active session and sleep preferences. Applied quiet hours remain in Setup.") }, confirmButton = {
-        TextButton(onClick = { sleep.clear(); revision++; clear = false; Reminders.reconcile(activity) }) { Text("Delete") }
+    if (clear) AlertDialog(onDismissRequest = { clear = false }, title = { Text("Delete sleep data?") }, text = {
+        Text("This removes your sleep diary, any bedtime in progress and your plan from this phone. Quiet hours in Settings stay as they are.")
+    }, confirmButton = {
+        TextButton(onClick = { sleep.clear(); revision++; clear = false; Reminders.reconcile(activity) }) { Text("Delete", color = colors.error) }
     }, dismissButton = { TextButton(onClick = { clear = false }) { Text("Cancel") } })
+}
+
+private val nightDate = ShortDate
+
+@Composable
+private fun SleepTime(label: String, time: String, modifier: Modifier) {
+    Column(modifier) {
+        Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        // The AM/PM marker is set smaller so "11:00 PM" fits half a card on a narrow phone instead of being cut off.
+        val split = time.lastIndexOf(' ').takeIf { it > 0 && time.drop(it + 1).none(Char::isDigit) }
+        val text = androidx.compose.ui.text.buildAnnotatedString {
+            append(if (split == null) time else time.substring(0, split))
+            if (split != null) {
+                pushStyle(MaterialTheme.typography.titleMedium.toSpanStyle())
+                append(time.substring(split))
+                pop()
+            }
+        }
+        Text(text, style = MaterialTheme.typography.displaySmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+            maxLines = 1, softWrap = false)
+    }
+}
+
+/** Hours in bed per night, on a 12-hour scale, with the weekday under each bar. */
+@Composable
+private fun SleepBars(nights: List<SleepNight>, zone: ZoneId) {
+    val colors = MaterialTheme.colorScheme
+    val day = remember { java.time.format.DateTimeFormatter.ofPattern("EEE") }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        nights.forEach { night ->
+            val date = Instant.ofEpochMilli(night.end).atZone(zone)
+            Column(Modifier.weight(1f).semantics(mergeDescendants = true) {
+                contentDescription = "${date.format(nightDate)}, ${spanText(night.minutes)}, rested ${night.rested} of 5"
+            }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(Modifier.fillMaxWidth().height(96.dp), contentAlignment = Alignment.BottomCenter) {
+                    Box(Modifier.fillMaxWidth(.7f).fillMaxHeight((night.minutes / 720f).coerceIn(.04f, 1f))
+                        .background(colors.primary, MaterialTheme.shapes.small))
+                }
+                Text(date.format(day), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, maxLines = 1)
+            }
+        }
+    }
 }

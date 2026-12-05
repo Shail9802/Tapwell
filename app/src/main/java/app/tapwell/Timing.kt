@@ -19,6 +19,16 @@ internal fun uses24Hours(context: Context): Boolean = when (context.getSharedPre
 internal fun clockText(context: Context, minute: Int): String = if (uses24Hours(context)) sleepClock(minute)
     else "%d:%02d %s".format((minute / 60 % 12).takeIf { it != 0 } ?: 12, minute % 60, if (minute < 720) "AM" else "PM")
 
+/** A moment's clock time in the user's Time format, always "9:05 PM" or "21:05" regardless of locale casing. */
+internal fun clockText(context: Context, time: java.time.temporal.TemporalAccessor): String =
+    clockText(context, time.get(java.time.temporal.ChronoField.MINUTE_OF_DAY))
+
+/** The one short date style used across Tapwell: "Mon, 5 Dec". */
+internal val ShortDate: java.time.format.DateTimeFormatter = java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM")
+
+/** The long form for headings and TalkBack: "Monday, 5 December". */
+internal val LongDate: java.time.format.DateTimeFormatter = java.time.format.DateTimeFormatter.ofPattern("EEEE, d MMMM")
+
 internal fun durationText(millis: Long): String {
     val seconds = millis / 1000
     return when {
@@ -35,11 +45,10 @@ internal fun ClockFormatSetting() {
     val prefs = remember { context.getSharedPreferences("tapwell", 0) }
     var format by remember { mutableStateOf(prefs.getString("clock_format", "system")) }
     UiSection("Time format") {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("system" to "Device", "12" to "12-hour", "24" to "24-hour").forEach { (id, label) ->
-            FilterChip(format == id, { format = id; prefs.edit().putString("clock_format", id).apply() }, label = { Text(label) })
+        ChoiceSegments(listOf("system" to "Device", "12" to "12-hour", "24" to "24-hour"), format) { id ->
+            format = id
+            prefs.edit().putString("clock_format", id).apply()
         }
-    }
     }
 }
 
@@ -57,9 +66,7 @@ internal fun DurationInput(initialSeconds: Int, label: String, changed: (Int?) -
                 label = { Text(label) }, singleLine = true, modifier = Modifier.weight(1f),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number))
             Box {
-                TextButton(onClick = { menu = true }, modifier = Modifier.heightIn(min = 56.dp)) {
-                    Text(units.first { it.second == multiplier }.first + " ▾")
-                }
+                UnitMenuButton(units.first { it.second == multiplier }.first) { menu = true }
                 DropdownMenu(menu, { menu = false }) {
                     units.forEach { (name, factor) -> DropdownMenuItem(text = { Text(name) }, onClick = {
                         multiplier = factor; menu = false; emit()
@@ -67,6 +74,12 @@ internal fun DurationInput(initialSeconds: Int, label: String, changed: (Int?) -
                 }
             }
         }
-        Text("1 second to 7 days. Android may delay short intervals while idle.", style = MaterialTheme.typography.bodySmall)
+        val seconds = value.toLongOrNull()?.let { it * multiplier }
+        when {
+            seconds == null || seconds !in 1..604800 -> Text("Enter a time from 1 second to 7 days.",
+                Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            seconds < 600 -> Text("Android may delay very short reminders while your phone is idle.",
+                Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        }
     }
 }

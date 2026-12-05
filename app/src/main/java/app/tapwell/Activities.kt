@@ -31,6 +31,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -106,7 +107,7 @@ internal abstract class TapActivity : ComponentActivity() {
         nextLocation = null
         permissionRevision++
         if (hasPreciseLocation(this)) next?.invoke()
-        else notice("Allow precise location to use a work break.")
+        else notice("A work break needs precise location to check you’re at work.")
     }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         permissionRevision++
@@ -207,7 +208,7 @@ internal abstract class TapActivity : ComponentActivity() {
 
     fun scanRole(role: TagRole, title: String, detail: String, onMatch: () -> Unit) {
         if (!store.hasTags(role.slot)) {
-            notice("Pair a ${role.title} tag in Tapwell’s Setup tab first.")
+            notice("Pair a ${role.title} tag first, in Settings → Tags.")
             return
         }
         verifyTag(role.slot, title, detail) {
@@ -287,7 +288,7 @@ internal abstract class TapActivity : ComponentActivity() {
     fun testReminder(habit: Habit = Habit.WATER) {
         if (!Reminders.notificationsAllowed(this)) {
             requestNotifications()
-            notice("Allow notifications, then send the test alert again.")
+            notice("Allow notifications, then send the test again.")
         } else if (Reminders.test(this, habit)) {
             notice("Test alert sent")
         } else {
@@ -318,9 +319,11 @@ internal abstract class TapActivity : ComponentActivity() {
             return null
         }
 
+        // With reminders off, logging from the app is manual tracking, the same confirmed path the widget uses.
+        val manual = !fromReminder && !test && !store.habitSettings(habit).enabled
         fun confirm(tag: ScannedTag?): String? {
-            if (!store.canConfirmHabitLog(habit, tag)) return "This habit is paused or unavailable."
-            HabitTapActivity.prompt(this, habit, tag)
+            if (!store.canConfirmHabitLog(habit, tag, manualTracking = manual)) return "This habit can’t be logged right now."
+            HabitTapActivity.prompt(this, habit, tag, manualTracking = manual)
             return null
         }
 
@@ -757,13 +760,13 @@ internal class GateActivity : TapActivity() {
         BackHandler { leaveTarget() }
         FullPage(
             symbol = Symbol.LOCK,
-            eyebrow = "FOCUS LOCK",
+            eyebrow = "Focus lock",
             title = if (locked) "$name is locked" else "$name is available",
             body = budget.blocked ?: if (locked) "Scan your Focus tag to open a ${store.unlockMinutes()}-minute session."
                 else "You can continue to the app now."
         ) {
             if (budget.blocked == null && budget.remaining != Long.MAX_VALUE) {
-                Text("Daily limit remaining · ${timeLeft(budget.remaining)}", style = MaterialTheme.typography.bodyMedium)
+                Text("${timeLeft(budget.remaining)} left of today’s limit", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Button(
                 modifier = Modifier.fillMaxWidth(),
@@ -794,19 +797,19 @@ internal class GateActivity : TapActivity() {
                     budget.blocked != null -> "App unavailable"
                     !locked -> "Open $name"
                     focusPaired -> "Scan Focus tag"
-                    else -> "Open Tapwell setup"
+                    else -> "Pair a Focus tag in Tapwell"
                 })
             }
             if (locked && budget.blocked == null && work.enabled && window != null) {
                 val used = store.workBreakUsed(window)
-                TextButton(
+                OutlinedButton(
                     onClick = { requestBreak(activeTarget, work) },
                     modifier = Modifier.fillMaxWidth(),
                     enabled = !used && !working
                 ) {
                     if (working) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     Text(
-                        if (used) "Work break already used" else if (working) "Checking location…" else "Start work break",
+                        if (used) "Work break used for today" else if (working) "Checking you’re at work…" else "Start work break",
                         modifier = Modifier.padding(start = if (working) 8.dp else 0.dp)
                     )
                 }

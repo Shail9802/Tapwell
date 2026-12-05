@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -96,38 +98,38 @@ internal fun AppearanceDialog(activity: MainActivity, dismiss: () -> Unit) {
     var icon by rememberSaveable { mutableStateOf(LauncherIcon.active(activity)) }
     AlertDialog(
         onDismissRequest = dismiss,
-        title = { Text("Appearance") },
+        title = { Text("Colors & app icon") },
         text = {
             Column(
                 Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    Modifier.fillMaxWidth().toggleable(wallpaperColors, role = Role.Switch) { wallpaperColors = it },
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Follow device colors", style = MaterialTheme.typography.titleMedium)
-                        Text("Use your system palette when available, or switch to Tapwell’s own colors.")
-                    }
-                    Switch(checked = wallpaperColors, onCheckedChange = null)
+                SwitchRow("Match your wallpaper", wallpaperColors,
+                    detail = if (wallpaperColors) "Uses your phone’s color palette when it offers one" else "Uses Tapwell’s plum and lime") {
+                    wallpaperColors = it
                 }
-                HorizontalDivider()
-                Text("Launcher icon", style = MaterialTheme.typography.titleMedium)
+                GroupLabel("App icon")
                 Column(Modifier.selectableGroup()) {
                     LauncherIcon.entries.forEach { option ->
-                        ListItem(
-                            modifier = Modifier.selectable(icon == option, role = Role.RadioButton) { icon = option },
-                            headlineContent = { Text(option.title) },
-                            supportingContent = { Text(option.description) },
-                            leadingContent = { LauncherIconPreview(option) },
-                            trailingContent = { RadioButton(selected = icon == option, onClick = null) },
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-                        )
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 64.dp)
+                                .selectable(icon == option, role = Role.RadioButton) { icon = option }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            LauncherIconPreview(option)
+                            Column(Modifier.weight(1f)) {
+                                Text(option.title, style = MaterialTheme.typography.bodyLarge)
+                                Text(option.description, style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            RadioButton(selected = icon == option, onClick = null)
+                        }
                     }
                 }
-                Text("Follow device lets Android or One UI recolor the icon automatically. Your launcher may also tint other choices.")
+                Text("Follow device lets Android or One UI recolor the icon. Some launchers tint the other choices too.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         confirmButton = {

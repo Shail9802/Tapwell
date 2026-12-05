@@ -59,7 +59,16 @@ internal enum class Symbol(@param:DrawableRes val drawable: Int) {
     SETTINGS(R.drawable.ic_settings),
     PLUS(R.drawable.ic_plus),
     PLACE(R.drawable.ic_place),
-    EXPAND(R.drawable.ic_expand)
+    EXPAND(R.drawable.ic_expand),
+    CHEVRON(R.drawable.ic_chevron_right),
+    MORE(R.drawable.ic_more_vert),
+    DONE(R.drawable.ic_check_circle),
+    WARNING(R.drawable.ic_warning),
+    CLOCK(R.drawable.ic_schedule),
+    KEYBOARD(R.drawable.ic_keyboard),
+    BACK(R.drawable.ic_arrow_back),
+    SLEEP(R.drawable.ic_bedtime),
+    CHART(R.drawable.ic_bar_chart)
 }
 
 @Composable
@@ -161,9 +170,30 @@ private val TapwellDark = darkColorScheme(
     inversePrimary = Color(0xFF4F406A)
 )
 
+/**
+ * Motion tokens from the M3 physics system (m3.material.io/styles/motion/overview). Use these instead of
+ * hand-tuned tweens or springs so the whole app moves the same way:
+ * - [spatial]/[fastSpatial]: expressive springs for things the user directly moves or taps (press shapes,
+ *   navigation icons, menus, celebration pops). A small overshoot is intended.
+ * - [calm]/[calmSlow]: the standard scheme's springs for content resizing, progress and chart values, which must
+ *   not appear to pass their real value while settling.
+ * - [effects]/[fastEffects]: non-bouncing springs for opacity and colour.
+ * Compose scales all of them with the system animation setting, so reduced motion is respected.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+internal object TapMotion {
+    private val standard = MotionScheme.standard()
+    @Composable fun <T> spatial(): androidx.compose.animation.core.FiniteAnimationSpec<T> = MaterialTheme.motionScheme.defaultSpatialSpec()
+    @Composable fun <T> fastSpatial(): androidx.compose.animation.core.FiniteAnimationSpec<T> = MaterialTheme.motionScheme.fastSpatialSpec()
+    @Composable fun <T> effects(): androidx.compose.animation.core.FiniteAnimationSpec<T> = MaterialTheme.motionScheme.defaultEffectsSpec()
+    @Composable fun <T> fastEffects(): androidx.compose.animation.core.FiniteAnimationSpec<T> = MaterialTheme.motionScheme.fastEffectsSpec()
+    fun <T> calm(): androidx.compose.animation.core.FiniteAnimationSpec<T> = standard.defaultSpatialSpec()
+    fun <T> calmSlow(): androidx.compose.animation.core.FiniteAnimationSpec<T> = standard.slowSpatialSpec()
+}
+
 @Composable
-internal fun TapIcon(symbol: Symbol, modifier: Modifier = Modifier) {
-    Icon(painterResource(symbol.drawable), contentDescription = null, modifier = modifier.size(24.dp))
+internal fun TapIcon(symbol: Symbol, modifier: Modifier = Modifier, tint: Color = androidx.compose.material3.LocalContentColor.current) {
+    Icon(painterResource(symbol.drawable), contentDescription = null, modifier = modifier.size(24.dp), tint = tint)
 }
 
 @Composable
@@ -240,3 +270,12 @@ internal fun liveNow(store: Store): Long {
     }
     return remember(revision, tick) { System.currentTimeMillis() }
 }
+
+/** Expanding sections: height settles calmly while the content fades in without bounce. */
+@Composable
+internal fun expandIn(): androidx.compose.animation.EnterTransition =
+    androidx.compose.animation.expandVertically(TapMotion.calm()) + androidx.compose.animation.fadeIn(TapMotion.effects())
+
+@Composable
+internal fun collapseOut(): androidx.compose.animation.ExitTransition =
+    androidx.compose.animation.shrinkVertically(TapMotion.calm()) + androidx.compose.animation.fadeOut(TapMotion.fastEffects())

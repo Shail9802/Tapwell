@@ -62,7 +62,7 @@ class HabitWidgetConfiguration : ComponentActivity() {
                         Text("Choose widget habits", style = MaterialTheme.typography.headlineSmall)
                         Text("NFC habits log after a paired scan. Direct scans ask for confirmation.", style = MaterialTheme.typography.bodyMedium)
                         Text("Tracking works with reminders off.", style = MaterialTheme.typography.bodyMedium)
-                        TextButton(onClick = { preview = true }) { Text("Preview water motion") }
+                        ActionRow("Preview water motion", "See the widget animate. Nothing is logged.") { preview = true }
                         LazyColumn(Modifier.weight(1f)) {
                             items(habits, key = { it.id }) { habit ->
                                 val checked = habit.id in selected

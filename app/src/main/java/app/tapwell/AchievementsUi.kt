@@ -16,7 +16,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -30,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.Role
@@ -92,7 +92,8 @@ internal fun AchievementsSummary(progress: HabitProgress, onOpen: () -> Unit) {
     val earned = Badge.entries.filter { it.name in progress.badges }
     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(28.dp)) {
         Row(
-            Modifier.fillMaxWidth().clickable(onClickLabel = "Open achievements", role = Role.Button, onClick = onOpen)
+            Modifier.fillMaxWidth().progressFill(earned.size.toFloat() / Badge.entries.size, MaterialTheme.colorScheme.primaryContainer)
+                .clickable(onClickLabel = "Open achievements", role = Role.Button, onClick = onOpen)
                 .padding(20.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -100,13 +101,13 @@ internal fun AchievementsSummary(progress: HabitProgress, onOpen: () -> Unit) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Achievements", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    if (earned.isEmpty()) "Log a habit to earn your first badge."
+                    if (earned.isEmpty()) "Log a habit to earn your first badge"
                     else "${earned.size} of ${Badge.entries.size} badges · best streak ${progress.bestStreak} " +
                         if (progress.bestStreak == 1) "day" else "days",
                     style = MaterialTheme.typography.bodyMedium
                 )
             }
-            Text("›", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TapIcon(Symbol.CHEVRON, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -191,11 +192,14 @@ private fun BadgeTile(badge: Badge, progress: HabitProgress, modifier: Modifier,
     val value = badge.value(progress)
     val earned = earnedAt != null
     Surface(
-        color = if (earned) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = if (earned) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
         shape = RoundedCornerShape(20.dp), modifier = modifier
     ) {
+        val fraction = if (earned) 1f else (value.toFloat() / badge.target).coerceIn(0f, 1f)
         Column(
-            Modifier.heightIn(min = 168.dp)
+            Modifier.heightIn(min = 152.dp)
+                .progressFill(fraction, MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (earned) 1f else .6f))
                 .then(if (earned) Modifier.clickable(onClickLabel = "Share badge", role = Role.Button) { share(earnedAt!!) } else Modifier)
                 .padding(14.dp)
                 .semantics(mergeDescendants = true) {
@@ -211,9 +215,8 @@ private fun BadgeTile(badge: Badge, progress: HabitProgress, modifier: Modifier,
                 Text("Earned ${earnedDate(earnedAt!!)} · Share", style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary)
             } else {
-                LinearProgressIndicator(progress = { (value.toFloat() / badge.target).coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
-                Text(badgeProgressText(badge, value), style = MaterialTheme.typography.labelMedium)
+                Text("${badgeProgressText(badge, value)} · ${(fraction * 100).toInt()}%", style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -248,7 +251,8 @@ internal fun Celebration(activity: Activity, store: Store, onDone: () -> Unit = 
     val badge = fresh.lastOrNull()
     val heroEmoji = if (goalMoment != null) "🎉" else badge!!.emoji
     val pop = remember(heroEmoji) { Animatable(.6f) }
-    LaunchedEffect(heroEmoji) { pop.animateTo(1f, spring(dampingRatio = .45f, stiffness = 300f)) }
+    val popSpec = TapMotion.spatial<Float>()
+    LaunchedEffect(heroEmoji) { pop.animateTo(1f, popSpec) }
     fun close() {
         store.markCelebrated()
         onDone()

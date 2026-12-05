@@ -8,6 +8,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import java.util.Locale
@@ -53,7 +55,7 @@ internal fun QuantityInput(initial: Int, label: String, units: List<AmountUnit>,
             } }, label = { Text(label) }, singleLine = true, modifier = Modifier.weight(1f),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
             Box {
-                TextButton(onClick = { menu = true }, modifier = Modifier.heightIn(min = 56.dp)) { Text("${unit.label} ▾") }
+                UnitMenuButton(unit.label) { menu = true }
                 DropdownMenu(menu, { menu = false }) {
                     units.forEachIndexed { index, next -> DropdownMenuItem(text = { Text(next.label) }, onClick = {
                         val base = amountBase(value, unit, min, max)
@@ -64,7 +66,8 @@ internal fun QuantityInput(initial: Int, label: String, units: List<AmountUnit>,
                 }
             }
         }
-        if (amountBase(value, unit, min, max) == null) Text("Enter ${amountNumber(min / unit.base)}–${amountNumber(max / unit.base)} ${unit.label}.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        if (amountBase(value, unit, min, max) == null) Text("Enter ${amountNumber(min / unit.base)} to ${amountNumber(max / unit.base)} ${unit.label}.",
+            Modifier.padding(start = 16.dp, top = 4.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -79,7 +82,8 @@ internal fun RegionalUnitsSetting() {
     val deviceCountry = context.resources.configuration.locales[0].country
     fun name(code: String) = Locale("", code).getDisplayCountry(context.resources.configuration.locales[0])
     UiSection("Region & units") {
-    Text("Uses your phone’s region by default. No location permission needed.", style = MaterialTheme.typography.bodySmall)
+    Text("Follows your phone’s region unless you choose one. Tapwell never uses your location for this.",
+        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     PreferenceValue("Country", country?.let(::name) ?: "Device · ${name(deviceCountry)}", { countries = true })
     Box {
         val names = mapOf("auto" to "Regional default", "metric" to "Metric · mL, L, metres", "us" to "US customary · US fl oz, feet", "imperial" to "Imperial · Imp fl oz, feet")
@@ -92,14 +96,33 @@ internal fun RegionalUnitsSetting() {
     if (countries) {
         var search by remember { mutableStateOf("") }
         val codes = remember { Locale.getISOCountries().sortedBy(::name) }
-        AlertDialog(onDismissRequest = { countries = false }, title = { Text("Choose your country") }, text = {
-            Column {
-                OutlinedTextField(search, { search = it }, label = { Text("Search country") }, singleLine = true)
-                TextButton(onClick = { country = null; prefs.edit().remove("units_country").apply(); countries = false }) { Text("Use phone’s region") }
-                LazyColumn(Modifier.heightIn(max = 320.dp)) { items(codes.filter { name(it).contains(search, true) || it.equals(search, true) }) { code ->
-                    TextButton(onClick = { country = code; prefs.edit().putString("units_country", code).apply(); countries = false }) { Text(name(code)) }
-                } }
+        AlertDialog(onDismissRequest = { countries = false }, title = { Text("Country") }, text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(search, { search = it }, label = { Text("Search") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                    if (search.isBlank()) item {
+                        CountryRow("Use phone’s region", "Currently ${name(deviceCountry)}", country == null) {
+                            country = null; prefs.edit().remove("units_country").apply(); countries = false
+                        }
+                    }
+                    items(codes.filter { name(it).contains(search, true) || it.equals(search, true) }) { code ->
+                        CountryRow(name(code), null, country == code) {
+                            country = code; prefs.edit().putString("units_country", code).apply(); countries = false
+                        }
+                    }
+                }
             }
-        }, confirmButton = { TextButton(onClick = { countries = false }) { Text("Close") } })
+        }, confirmButton = { TextButton(onClick = { countries = false }) { Text("Cancel") } })
     }
+}
+
+@Composable
+private fun CountryRow(name: String, detail: String?, selected: Boolean, onClick: () -> Unit) {
+    androidx.compose.material3.ListItem(
+        modifier = Modifier.clip(MaterialTheme.shapes.small).clickable(role = androidx.compose.ui.semantics.Role.RadioButton, onClick = onClick),
+        headlineContent = { Text(name) },
+        supportingContent = detail?.let { { Text(it) } },
+        trailingContent = if (selected) { { TapIcon(Symbol.DONE, tint = MaterialTheme.colorScheme.primary) } } else null,
+        colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent)
+    )
 }

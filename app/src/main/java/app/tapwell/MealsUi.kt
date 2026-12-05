@@ -67,10 +67,13 @@ internal fun MealCard(activity: MainActivity, now: Long) {
                 Reminders.reconcile(activity)
                 activity.notice("${active.meal.title} logged")
             }, modifier = Modifier.fillMaxWidth()) { Text("Finish $name") }
-            if (active.askedAt > 0) TextButton(onClick = { store.extendMeal(System.currentTimeMillis()); Reminders.reconcile(activity) },
-                contentPadding = PaddingValues(0.dp)) { Text("Not yet (+${store.mealExtend()} min)") }
-            TextButton(onClick = { store.cancelMeal(); Reminders.reconcile(activity) }, contentPadding = PaddingValues(0.dp)) {
-                Text("Started by mistake? Cancel")
+            ActionList {
+                if (active.askedAt > 0) ActionRow("Not finished yet", "Tapwell checks again in ${store.mealExtend()} min") {
+                    store.extendMeal(System.currentTimeMillis()); Reminders.reconcile(activity)
+                }
+                ActionRow("Cancel this meal", "Started by mistake? Nothing is logged.") {
+                    store.cancelMeal(); Reminders.reconcile(activity)
+                }
             }
         } else {
             Text(
@@ -87,19 +90,8 @@ internal fun MealCard(activity: MainActivity, now: Long) {
             }
             ExpressiveAction(onClick = { start(suggested) }, modifier = Modifier.fillMaxWidth()) { Text("Start ${suggested.title.lowercase()}") }
             val other = Meal.entries.first { it != suggested }
-            TextButton(onClick = { start(other) }, contentPadding = PaddingValues(0.dp)) { Text("Start ${other.title.lowercase()} instead") }
+            ActionRow("Start ${other.title.lowercase()} instead") { start(other) }
         }
-    }
-}
-
-@Composable
-private fun SwitchRow(label: String, detail: String?, value: Boolean, change: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodyLarge)
-            if (detail != null) Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Switch(checked = value, onCheckedChange = change)
     }
 }
 
@@ -132,32 +124,32 @@ internal fun MealBreaksDialog(activity: MainActivity, dismiss: () -> Unit) {
         title = { Text("Meal breaks") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Due reminders wait until the meal ends. You can still log a habit during a meal.")
+                Text("Reminders that come due during a meal break wait until it ends. You can still log a habit while you eat.")
                 for (meal in Meal.entries) {
                     val draft = drafts.getValue(meal)
                     HorizontalDivider()
-                    SwitchRow(meal.title, null, draft.enabled) { drafts = drafts + (meal to draft.copy(enabled = it)) }
+                    SwitchRow(meal.title, draft.enabled) { drafts = drafts + (meal to draft.copy(enabled = it)) }
                     if (draft.enabled) for (type in DayType.entries) {
                         val days = if (type == DayType.WORK) work else ALL_DAYS and work.inv()
                         if (days == 0) continue
                         val (start, end) = if (type == DayType.WORK) draft.workStart to draft.workEnd else draft.offStart to draft.offEnd
-                        Text("${type.label} · ${daysText(days)}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = { editing = Triple(meal, type, true) }) { Text("Starts ${clockText(context, start)}") }
-                            TextButton(onClick = { editing = Triple(meal, type, false) }) { Text("Ends ${clockText(context, end)}") }
-                        }
+                        Text("${type.label} · ${daysText(days)}", style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        TimeRangeFields(clockText(context, start), clockText(context, end),
+                            onStart = { editing = Triple(meal, type, true) }, onEnd = { editing = Triple(meal, type, false) })
                     }
                 }
                 if (!valid) Text("End time must be after start time.", color = MaterialTheme.colorScheme.error)
                 HorizontalDivider()
-                SwitchRow("Ask when it’s meal time", "A notification at the start of a meal break lets you log when you start and finish eating.", prompts) { prompts = it }
-                Text("Water after a meal", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                Text("Water reminders wait this long after you finish a logged meal.", style = MaterialTheme.typography.bodyMedium,
+                SwitchRow("Ask when it’s meal time", prompts,
+                    detail = "A notification when a meal break starts lets you log when you start and finish eating.") { prompts = it }
+                GroupLabel("Wait before Water reminders")
+                Text("How long Water reminders wait after you finish a logged meal.", style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(0, 15, 30, 45, 60).forEach { m -> FilterChip(waterWait == m, { waterWait = m }, label = { Text(if (m == 0) "Don’t wait" else "$m min") }) }
                 }
-                Text("Not finished yet adds", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                GroupLabel("“Not yet” adds")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(5, 10, 15).forEach { m -> FilterChip(extend == m, { extend = m }, label = { Text("$m min") }) }
                 }
@@ -212,18 +204,21 @@ internal fun BusyTimesDialog(activity: MainActivity, dismiss: () -> Unit) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Reminders wait during regular busy times, such as a daily meeting or class, and come back once when they end.")
-                if (pauses.isEmpty()) Text("No busy times yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (pauses.isEmpty()) Text("No busy times yet. Add one for a regular meeting, class or commute.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 pauses.forEach { pause ->
                     HorizontalDivider()
-                    SwitchRow(pause.name, "${clockText(context, pause.startMinute)}–${clockText(context, pause.endMinute)} · ${daysText(pause.days)}", pause.enabled) { on ->
+                    SwitchRow(pause.name, pause.enabled,
+                        detail = "${clockText(context, pause.startMinute)}–${clockText(context, pause.endMinute)} · ${daysText(pause.days)}") { on ->
                         pauses = pauses.map { if (it.id == pause.id) it.copy(enabled = on) else it }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { editing = pause }, contentPadding = PaddingValues(0.dp)) { Text("Edit") }
-                        TextButton(onClick = { pauses = pauses.filterNot { it.id == pause.id } }) { Text("Remove") }
+                        TextButton(onClick = { editing = pause }) { Text("Edit") }
+                        TextButton(onClick = { pauses = pauses.filterNot { it.id == pause.id } }) {
+                            Text("Remove", color = MaterialTheme.colorScheme.error)
+                        }
                     }
                 }
-                if (pauses.size < 20) OutlinedButton(onClick = {
+                if (pauses.size < 20) OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
                     editing = BusyPause(UUID.randomUUID().toString(), "Busy time", 10 * 60, 11 * 60, store.workDays())
                 }) { Text("Add busy time") }
             }
@@ -234,7 +229,7 @@ internal fun BusyTimesDialog(activity: MainActivity, dismiss: () -> Unit) {
         dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } }
     )
     editing?.let { pause ->
-        BusyTimeEditor(pause, dismiss = { editing = null }) { saved ->
+        BusyTimeEditor(pause, isNew = pauses.none { it.id == pause.id }, dismiss = { editing = null }) { saved ->
             pauses = if (pauses.any { it.id == saved.id }) pauses.map { if (it.id == saved.id) saved else it } else pauses + saved
             editing = null
         }
@@ -243,7 +238,7 @@ internal fun BusyTimesDialog(activity: MainActivity, dismiss: () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BusyTimeEditor(initial: BusyPause, dismiss: () -> Unit, save: (BusyPause) -> Unit) {
+private fun BusyTimeEditor(initial: BusyPause, isNew: Boolean, dismiss: () -> Unit, save: (BusyPause) -> Unit) {
     var name by remember { mutableStateOf(initial.name) }
     var start by remember { mutableStateOf(initial.startMinute) }
     var end by remember { mutableStateOf(initial.endMinute) }
@@ -253,21 +248,14 @@ private fun BusyTimeEditor(initial: BusyPause, dismiss: () -> Unit, save: (BusyP
     val valid = name.isNotBlank() && name.length <= 40 && start != end && days != 0
     AlertDialog(
         onDismissRequest = dismiss,
-        title = { Text("Busy time") },
+        title = { Text(if (isNew) "New busy time" else "Edit busy time") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(name, { if (it.length <= 40) name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { picking = true }) { Text("Starts ${clockText(context, start)}") }
-                    TextButton(onClick = { picking = false }) { Text("Ends ${clockText(context, end)}") }
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun").forEachIndexed { index, label ->
-                        val bit = 1 shl index
-                        FilterChip(days and bit != 0, { days = days xor bit }, label = { Text(label) })
-                    }
-                }
-                if (start == end) Text("Start and end must differ.", color = MaterialTheme.colorScheme.error)
+                TimeRangeFields(clockText(context, start), clockText(context, end), onStart = { picking = true }, onEnd = { picking = false })
+                DayChips(days) { days = it }
+                if (start == end) Text("Choose different start and end times.", color = MaterialTheme.colorScheme.error)
+                if (days == 0) Text("Choose at least one day.", color = MaterialTheme.colorScheme.error)
             }
         },
         confirmButton = { TextButton(enabled = valid, onClick = { save(initial.copy(name = name.trim(), startMinute = start, endMinute = end, days = days)) }) { Text("Done") } },

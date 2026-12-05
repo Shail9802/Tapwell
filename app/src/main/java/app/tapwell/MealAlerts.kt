@@ -156,7 +156,7 @@ internal object MealAlerts {
     }
 
     private fun clockAt(context: Context, time: Long, zone: ZoneId) =
-        clockText(context, Instant.ofEpochMilli(time).atZone(zone).let { it.hour * 60 + it.minute })
+        clockText(context, Instant.ofEpochMilli(time).atZone(zone))
 
     private fun schedule(context: Context, next: Long) {
         val alarms = context.getSystemService(AlarmManager::class.java)

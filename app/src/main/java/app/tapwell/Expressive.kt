@@ -24,9 +24,9 @@ internal fun ExpressiveAction(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val radius by animateDpAsState(if (pressed) 14.dp else 28.dp,
-        spring(dampingRatio = .8f, stiffness = 500f), label = "action shape")
+        TapMotion.fastSpatial(), label = "action shape")
     val scale by animateFloatAsState(if (pressed) .97f else 1f,
-        spring(dampingRatio = .75f, stiffness = 500f), label = "action press")
+        TapMotion.fastSpatial(), label = "action press")
     Button(onClick, modifier.heightIn(min = 56.dp).graphicsLayer { scaleX = scale; scaleY = scale }, enabled = enabled,
         shape = RoundedCornerShape(radius), interactionSource = interaction,
         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp), content = content)

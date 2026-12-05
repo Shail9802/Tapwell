@@ -364,13 +364,16 @@ internal fun planRestore(
     }
 
     if (BackupPart.HISTORY in parts) {
+        // Log entries this restore adds; the day counters below are raised to cover them.
+        var addedLogs = emptyList<HabitLogEntry>()
         // Habit logs and water history combine by entry id; this phone's copy wins on a shared id.
         (backup["habit_logs"] as? String)?.let { encoded ->
             val local = decodeHabitLogs(phone["habit_logs"] as? String ?: "[]")
             val incoming = decodeHabitLogs(encoded)
             val combined = if (merge) local + incoming.filter { entry -> local.none { it.id == entry.id } } else incoming
             val kept = retainHabitLogs(combined, now)
-            val added = kept.count { entry -> local.none { it.id == entry.id } }
+            addedLogs = kept.filter { entry -> local.none { it.id == entry.id } }
+            val added = addedLogs.size
             if (kept.toSet() != local.toSet()) set("habit_logs", encodeHabitLogs(kept))
             if (added > 0) summary += "Added $added habit log ${if (added == 1) "entry" else "entries"}"
         }
@@ -448,6 +451,7 @@ internal fun planRestore(
             set("${id}_due", backup["${id}_due"])
             if (edits.size > before) summary += "Restored today’s ${groupTitle("habit:$id", result, backup)} progress"
         }
+        if (addedLogs.isNotEmpty()) reconcileCountsWithLogs(result, addedLogs, today, zone, ::set)
         (backup["sleep:nights"] as? String)?.let { encoded ->
             val local = (phone["sleep:nights"] as? String)?.let(::decodeNights).orEmpty()
             val incoming = decodeNights(encoded).orEmpty()
@@ -459,6 +463,41 @@ internal fun planRestore(
     }
     if (summary.isEmpty()) summary += "Nothing needed to change."
     return RestorePlan(edits, summary)
+}
+
+/**
+ * A merge keeps both copies' log entries but takes the larger of two day counters, so a day logged partly on each
+ * copy could show every drink in its log while the counters show one side. For each habit and day that gained
+ * entries, raise the day's counters to at least what its logs hold: today's Water total, and the Activity counts
+ * for logged, early and tag-scan entries. Counters are only ever raised, never lowered or added twice.
+ */
+internal fun reconcileCountsWithLogs(
+    result: Map<String, Any>, added: List<HabitLogEntry>, today: String, zone: ZoneId, set: (String, Any?) -> Unit
+) {
+    val logs = decodeHabitLogs(result["habit_logs"] as? String ?: "[]")
+    val touched = added.map { it.habitId to it.localDate(zone).toString() }.toSet()
+    for ((habitId, day) in touched) {
+        val dayLogs = logs.filter { it.habitId == habitId && it.localDate(zone).toString() == day }
+        val key = "activity_$day"
+        val counts = (result[key] as? String)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
+        val habit = counts.optJSONObject(habitId) ?: JSONObject()
+        var changed = false
+        fun atLeast(count: ActivityCount, value: Int) {
+            if (value > habit.optInt(count.name)) { habit.put(count.name, value); changed = true }
+        }
+        atLeast(ActivityCount.HABIT_DONE, dayLogs.size)
+        atLeast(ActivityCount.HABIT_EARLY, dayLogs.count { it.early })
+        atLeast(ActivityCount.HABIT_NFC_SCAN, dayLogs.count { it.source == HabitLogSource.NFC })
+        if (changed) set(key, counts.put(habitId, habit).toString())
+        if (habitId == Habit.WATER.id && day == today) {
+            val total = dayLogs.sumOf { it.millilitres ?: 0 }
+            val mine = if (result["${habitId}_day"] == today) result["${habitId}_logged"] as? Int ?: 0 else 0
+            if (total > mine) {
+                set("${habitId}_day", today)
+                set("${habitId}_logged", total)
+            }
+        }
+    }
 }
 
 private fun maxCounts(local: String?, incoming: String): String {

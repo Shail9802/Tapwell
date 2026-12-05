@@ -114,7 +114,7 @@ internal object Reminders {
         val screen = reminderScreen(context).putExtra(ReminderActivity.EXTRA_TEST_HABIT, habit.id)
         val open = PendingIntent.getActivity(context, TEST_ID, screen,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val alert = notification(context, channel.id, "Test reminder · ${habit.title}", "Open to try the reminder. Your timer stays as it is.", open)
+        val alert = notification(context, channel.id, "Test reminder · ${habit.title}", "Tap to try the reminder screen. Nothing is logged and your timer stays as it is.", open)
             .setTimeoutAfter(remaining)
         if (habit == Habit.WATER) {
             val dismiss = Intent(context, ReminderReceiver::class.java).setAction(WATER_TEST_DISMISSED)
@@ -203,10 +203,10 @@ internal object Reminders {
         }
         val body = when {
             habit == Habit.WATER ->
-                "Drink ${waterAmount(context, settings.servingMl)} and scan your Water tag · ${waterAmount(context, state.loggedMl)} of ${waterAmount(context, settings.goalMl)} today"
-            habit == Habit.STAND -> "Stand up, then scan your Stand tag to reset the timer."
-            settings.needsNfc -> "Scan your paired tag when you’re done."
-            else -> "Open Tapwell to mark this habit done."
+                "Drink ${waterAmount(context, settings.servingMl)}, then scan your Water tag. ${waterAmount(context, state.loggedMl)} of ${waterAmount(context, settings.goalMl)} so far today."
+            habit == Habit.STAND -> "Stand up and stretch, then scan your Stand tag."
+            settings.needsNfc -> "Scan a paired tag when you’re done."
+            else -> "Tap to mark it done."
         }
         val alert = notification(context, channel.id, title, body, open)
         if (habit == Habit.WATER) {

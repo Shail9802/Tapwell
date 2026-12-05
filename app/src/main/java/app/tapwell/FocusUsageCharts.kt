@@ -6,7 +6,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -66,15 +65,14 @@ internal fun FocusUsageCharts(activity: MainActivity, targets: Set<String>, date
         }
     }
     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.extraLarge) {
-        Column(Modifier.fillMaxWidth().animateContentSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxWidth().animateContentSize(TapMotion.calm()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Focus app usage", style = MaterialTheme.typography.titleMedium)
             val usage = history
             when {
                 packages.isEmpty() -> Text("Add an app to Focus to see its usage here.")
                 !allowed -> {
-                    Text("Allow Usage access to see screen time and daily limits.")
-                    TextButton(onClick = { activity.openSettings(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }) {
-                        Text("Open Usage access")
+                    ActionRow("Allow Usage access", "See screen time and daily limits here. Find Tapwell in the list and turn it on.") {
+                        activity.openSettings(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
                     }
                 }
                 !loaded -> Text("Loading screen time…")
@@ -116,7 +114,7 @@ internal fun FocusUsageCharts(activity: MainActivity, targets: Set<String>, date
     }
 }
 
-private val usageDay = DateTimeFormatter.ofPattern("EEEE, MMM d")
+private val usageDay = LongDate
 private val usageWeekday = DateTimeFormatter.ofPattern("EEE")
 
 @Composable
@@ -127,9 +125,9 @@ private fun UsageWeek(dates: List<LocalDate>, totals: List<Long?>, selected: Int
         for ((index, date) in dates.withIndex()) {
             val used = totals[index]
             val active = index == selected
-            val selectionColor by animateColorAsState(if (active) colors.surfaceContainerHigh else Color.Transparent, tween(180), label = "chart selection")
-            val barColor by animateColorAsState(if (active) colors.primary else colors.secondary, tween(180), label = "bar color")
-            val fraction by animateFloatAsState(((used ?: 0).toFloat() / peak).coerceIn(0.03f, 1f), spring(dampingRatio = 1f, stiffness = 160f), label = "usage bar")
+            val selectionColor by animateColorAsState(if (active) colors.surfaceContainerHigh else Color.Transparent, TapMotion.fastEffects(), label = "chart selection")
+            val barColor by animateColorAsState(if (active) colors.primary else colors.secondary, TapMotion.fastEffects(), label = "bar color")
+            val fraction by animateFloatAsState(((used ?: 0).toFloat() / peak).coerceIn(0.03f, 1f), TapMotion.calmSlow(), label = "usage bar")
             Column(
                 Modifier.weight(1f).clip(MaterialTheme.shapes.small)
                     .background(selectionColor)
@@ -159,7 +157,7 @@ private fun UsageDonut(usage: Map<String, Long>, label: (String) -> String) {
     val palette = listOf(colors.primary, colors.tertiary, colors.secondary, colors.error, colors.outline)
     val apps = usage.filterValues { it > 0 }.entries.sortedByDescending { it.value }
     val total = apps.sumOf { it.value }
-    val animatedTotal by animateFloatAsState(total.toFloat(), spring(dampingRatio = 1f, stiffness = 140f), label = "usage distribution")
+    val animatedTotal by animateFloatAsState(total.toFloat(), TapMotion.calmSlow(), label = "usage distribution")
     val breakdown = apps.take(if (apps.size > palette.size) palette.size - 1 else palette.size)
         .map { label(it.key) to it.value }.toMutableList()
     if (apps.size > palette.size) {
@@ -201,7 +199,7 @@ private fun UsageDonut(usage: Map<String, Long>, label: (String) -> String) {
 private fun LimitBar(label: String, used: Long, cap: Long) {
     val colors = MaterialTheme.colorScheme
     val left = cap - used
-    val progress by animateFloatAsState((used.toFloat() / cap).coerceIn(0f, 1f), spring(dampingRatio = 1f, stiffness = 160f), label = "daily limit")
+    val progress by animateFloatAsState((used.toFloat() / cap).coerceIn(0f, 1f), TapMotion.calmSlow(), label = "daily limit")
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, style = MaterialTheme.typography.bodyMedium)
         LinearProgressIndicator(

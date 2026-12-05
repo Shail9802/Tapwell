@@ -55,8 +55,29 @@ class BackupTest {
         // A later phone total is kept; yesterday's backup progress is ignored.
         val ahead = planRestore(phone + ("WATER_logged" to 1000), backup, setOf(BackupPart.HISTORY), RestoreMode.MERGE, emptyMap(), now, zone)
         assertFalse("WATER_logged" in ahead.edits)
+        // A backup counter from another day is ignored; only the drinks it brings for today count.
         val stale = planRestore(emptyMap(), backup + ("WATER_day" to "2026-12-01"), setOf(BackupPart.HISTORY), RestoreMode.MERGE, emptyMap(), now, zone)
-        assertFalse("WATER_logged" in stale.edits)
+        assertEquals(500, stale.edits["WATER_logged"])
+    }
+
+    @Test fun mergedDrinksFromBothCopiesAddUpInTodaysTotal() {
+        // Two drinks on the phone and two different drinks in the backup, all today.
+        val phone = mapOf<String, Any>("habit_logs" to encodeHabitLogs(listOf(log("a", now - 4_000_000), log("b", now - 3_000_000))),
+            "WATER_day" to today, "WATER_logged" to 500, "activity_$today" to """{"WATER":{"HABIT_DONE":2,"HABIT_NFC_SCAN":2,"HABIT_REMINDER":3}}""")
+        val backup = mapOf<String, Any>("habit_logs" to encodeHabitLogs(listOf(log("c", now - 2_000_000),
+                log("d", now - 1_000_000).copy(source = HabitLogSource.WIDGET, tagLabel = null, early = true))),
+            "WATER_day" to today, "WATER_logged" to 500, "activity_$today" to """{"WATER":{"HABIT_DONE":2,"HABIT_NFC_SCAN":1}}""")
+        val plan = planRestore(phone, backup, setOf(BackupPart.HISTORY), RestoreMode.MERGE, emptyMap(), now, zone)
+        assertEquals(1000, plan.edits["WATER_logged"])
+        val counts = JSONObject(plan.edits["activity_$today"] as String).getJSONObject("WATER")
+        assertEquals(4, counts.getInt("HABIT_DONE"))
+        assertEquals(3, counts.getInt("HABIT_NFC_SCAN"))
+        assertEquals(1, counts.getInt("HABIT_EARLY"))
+        assertEquals(3, counts.getInt("HABIT_REMINDER"))
+        // Restoring the same backup again adds nothing and changes no counter.
+        val again = planRestore(phone + plan.edits.mapValues { it.value!! }, backup, setOf(BackupPart.HISTORY), RestoreMode.MERGE,
+            emptyMap(), now, zone)
+        assertTrue(again.edits.isEmpty())
     }
 
     @Test fun restoredWaterIsNeverQueuedForExportAgain() {
