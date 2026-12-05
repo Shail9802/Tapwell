@@ -54,8 +54,7 @@ internal class ReminderActivity : TapActivity() {
         super.onSaveInstanceState(outState)
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
+    override fun onAppIntent(intent: Intent) {
         setIntent(intent)
         val incoming = reminderIds(intent)
         queue = if (intent.hasExtra(EXTRA_HABIT) || intent.hasExtra(EXTRA_TEST_HABIT)) (incoming + queue).distinct()

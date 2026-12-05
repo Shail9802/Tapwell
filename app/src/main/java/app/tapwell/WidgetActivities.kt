@@ -110,7 +110,6 @@ class HabitWidgetConfiguration : ComponentActivity() {
 }
 
 internal class WidgetHabitActivity : TapActivity() {
-    private var logged = false
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
@@ -127,47 +126,12 @@ internal class WidgetHabitActivity : TapActivity() {
             finish()
             return
         }
-        fun logScan(tag: ScannedTag): String? {
-            if (logged) return null
-            if (!store.logHabit(habit, tag, confirmedOutsideReminder = true, manualTracking = true)) {
-                return "This tag can no longer log this habit."
-            }
-            logged = true
-            Reminders.reconcile(this)
-            finish()
-            return null
-        }
-        fun startLog() {
-            if (!store.habitSettings(habit).needsNfc) {
-                // A one-tap manual tile still gets a confirmation to avoid accidental logs.
-                if (store.canConfirmHabitLog(habit, null, manualTracking = true)) {
-                    HabitTapActivity.prompt(this, habit, null, manualTracking = true)
-                }
-                finish()
-            }
-            else if (!store.hasTags(habit.tagSlot)) {
-                notice("Pair a ${habit.tagLabel} tag in Tapwell first.")
-                finish()
-            } else scan(habit.tagSlot, "Scan ${habit.tagLabel} tag", "Scan any tag paired to this habit to log it.") { tag ->
-                if (!store.matches(habit.tagSlot, tag)) "This tag is not paired to ${habit.title}."
-                else logScan(tag)
-            }
-        }
-        setContent {
-            TapTheme {
-                Surface {
-                    Column(
-                        Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        Text(habit.title, style = MaterialTheme.typography.headlineSmall)
-                        Button(onClick = ::startLog) { Text("Scan tag") }
-                        TextButton(onClick = ::finish) { Text("Close") }
-                    }
-                }
-                Scanner()
-            }
-        }
-        startLog()
+        // Open the habit in the app, with today's log in view, and start the scan there.
+        WidgetHandoff.offer(habit.id)
+        startActivity(
+            Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        )
+        finish()
     }
 }

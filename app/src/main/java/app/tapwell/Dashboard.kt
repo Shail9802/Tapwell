@@ -10,6 +10,13 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.ui.draw.rotate
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.material3.Icon
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.size
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -31,6 +38,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -41,6 +49,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
@@ -58,6 +67,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -69,6 +79,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 private enum class Tab(val title: String, val symbol: Symbol) {
@@ -83,6 +94,12 @@ internal fun Dashboard(activity: MainActivity) {
     val now = liveNow(store)
     var tab by rememberSaveable {
         mutableStateOf(if (activity.intent.getStringExtra("open_tab") == "STATS") Tab.STATS else Tab.FOCUS)
+    }
+    var setupSection by rememberSaveable { mutableStateOf("Reminders") }
+    val requestedTab = activity.requestedTab
+    LaunchedEffect(requestedTab) {
+        if (requestedTab == "HABITS") tab = Tab.HABITS
+        activity.requestedTab = null
     }
     var tagSlot by remember { mutableStateOf<TagSlot?>(null) }
     val revision = activity.permissionRevision
@@ -127,11 +144,14 @@ internal fun Dashboard(activity: MainActivity) {
                 verticalArrangement = Arrangement.spacedBy(if (destination == Tab.SETUP) 6.dp else 16.dp)
             ) {
                 when (destination) {
-                    Tab.FOCUS -> FocusPage(activity, now, blocker, onSetup = { tab = Tab.SETUP })
-                    Tab.HABITS -> HabitsPage(activity, now, notify, alarms, onSetup = { tab = Tab.SETUP }, manageTags = { tagSlot = it })
+                    Tab.FOCUS -> FocusPage(activity, now, blocker, onSetup = { setupSection = "Access"; tab = Tab.SETUP })
+                    Tab.HABITS -> HabitsPage(activity, now, notify, alarms, onSetup = { setupSection = "Access"; tab = Tab.SETUP }, manageTags = { tagSlot = it })
                     Tab.STATS -> ActivityPage(activity, now)
                     Tab.SLEEP -> SleepRoutine(activity, now)
-                    Tab.SETUP -> SetupPage(activity, blocker, nfc, notify, alarms, popups, manageTags = { tagSlot = it })
+                    Tab.SETUP -> SetupPage(
+                        activity, blocker, nfc, notify, alarms, popups,
+                        section = setupSection, onSectionChange = { setupSection = it }, manageTags = { tagSlot = it }
+                    )
                 }
                 Spacer(Modifier.padding(bottom = 4.dp))
             }
@@ -347,20 +367,15 @@ private fun ActivityPage(activity: MainActivity, now: Long) {
         metrics = listOf(
             ChartMetric(ActivityCount.HABIT_REMINDER, "Reminder cycles", colors.primary),
             ChartMetric(ActivityCount.HABIT_DONE, "Logged", colors.tertiary),
-            ChartMetric(ActivityCount.HABIT_EARLY, "Logged early", colors.secondary)
+            ChartMetric(ActivityCount.HABIT_EARLY, "Logged early", colors.secondary),
+            ChartMetric(ActivityCount.HABIT_NFC_SCAN, "NFC scans", colors.outline)
         )
     )
-    for (habit in store.habits()) {
-        val counts = totals[habit.id].orEmpty()
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.large) {
-            ListItem(
-                headlineContent = { Text(habit.title) },
-                supportingContent = {
-                    Text("${counts[ActivityCount.HABIT_REMINDER] ?: 0} reminder cycles · ${counts[ActivityCount.HABIT_DONE] ?: 0} logged · ${counts[ActivityCount.HABIT_EARLY] ?: 0} logged early")
-                },
-                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-            )
-        }
+    val logGroups = remember(today, days, revision) {
+        groupHabitLogs(habitLogsInRange(store.habitLogs(), today.minusDays((days - 1).toLong()), today), store.habits())
+    }
+    for (group in logGroups) {
+        HabitLogSection(activity, group, totals[group.habitId].orEmpty(), today = days == 1)
     }
     Text("Counts are kept on this phone. A reminder cycle is counted once when a habit becomes due; retries and quiet hours do not add to it.",
         style = MaterialTheme.typography.bodySmall)
@@ -475,14 +490,30 @@ private fun HabitCard(activity: MainActivity, habit: Habit, now: Long, onConfigu
             }
             FilledTonalButton(onClick = onConfigure, modifier = Modifier.weight(1f).heightIn(min = 56.dp), shape = RoundedCornerShape(16.dp)) { Text("Configure") }
         }
-        if (settings.needsNfc && !needsPairing) TextButton(onClick = onManageTags) { Text("Tags") }
+        if (settings.needsNfc && !needsPairing) {
+            // A plain link keeps "Tags" on the card's content edge; TextButton centres short labels in its minimum width.
+            Text(
+                "Tags",
+                Modifier.clickable(role = Role.Button, onClick = onManageTags)
+                    .heightIn(min = 48.dp).wrapContentHeight().padding(end = 24.dp),
+                color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.labelLarge
+            )
+        }
+        val revision by store.revision.collectAsState()
+        val today = localDay(now, zone)
+        val todayEntries = remember(revision, today, habit.id) {
+            habitLogDays(store.habitLogs().filter { it.habitId == habit.id }).firstOrNull { it.date == today }?.entries.orEmpty()
+        }
+        TodayHabitLog(activity, todayEntries)
     }
 }
 
 @Composable
 private fun SetupPage(
-    activity: MainActivity, blocker: Boolean, nfc: Boolean, notify: Boolean, alarms: Boolean, popups: Boolean,
-    manageTags: (TagSlot) -> Unit
+    activity: MainActivity, blocker: Boolean,
+    nfc: Boolean, notify: Boolean, alarms: Boolean, popups: Boolean,
+    section: String, onSectionChange: (String) -> Unit, manageTags: (TagSlot) -> Unit
 ) {
     val revision by activity.store.revision.collectAsState()
     var appearance by rememberSaveable { mutableStateOf(false) }
@@ -494,12 +525,11 @@ private fun SetupPage(
     var quietHours by rememberSaveable { mutableStateOf(false) }
     var mealSnoozes by rememberSaveable { mutableStateOf(false) }
     var about by rememberSaveable { mutableStateOf(false) }
-    var section by rememberSaveable { mutableStateOf("Reminders") }
     var advanced by rememberSaveable { mutableStateOf(false) }
     PageHeading("Settings", "Reminders, tags and your account.")
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf("Reminders", "Tags", "Access", "App").forEach { name ->
-            FilterChip(section == name, { section = name }, label = { Text(name) })
+            FilterChip(section == name, { onSectionChange(name) }, label = { Text(name) })
         }
     }
     Crossfade(section, animationSpec = tween(180), label = "settings section") { visibleSection ->
@@ -551,7 +581,12 @@ private fun SetupPage(
     }
     }
     if (visibleSection == "Access") {
-    SetupRow("App blocking", if (blocker) "Enabled in Android Accessibility." else "Allow Tapwell to detect and block Focus apps.", "Open", blocker) {
+    SetupRow(
+        "App blocking",
+        if (blocker) "Enabled in Android Accessibility. Google Pay and Google Wallet may block payments while it’s on."
+        else "Allow Tapwell to detect and block Focus apps.",
+        "Open", blocker
+    ) {
         activity.openSettings(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
     }
     SetupRow("NFC scanning", if (nfc) "NFC is on and ready to scan." else "Turn on NFC to scan your habit and Focus tags.", "Open", nfc) {
@@ -688,4 +723,132 @@ private fun formatReminderTime(millis: Long, now: Long): String {
     val clock = if (uses24Hours(androidx.compose.ui.platform.LocalContext.current)) "HH:mm" else "h:mm a"
     val pattern = if (due.toLocalDate() == localDay(now, zone)) clock else "EEE, d MMM 'at' $clock"
     return due.format(DateTimeFormatter.ofPattern(pattern))
+}
+
+@Composable
+private fun HabitLogSection(
+    context: Context, group: HabitLogGroup, counts: Map<ActivityCount, Int>, today: Boolean
+) {
+    val days = remember(group.entries) { habitLogDays(group.entries) }
+    val todayDate = localDay(System.currentTimeMillis(), ZoneId.systemDefault())
+    // The newest day starts open; other days open on demand so a busy week stays scannable.
+    var open by rememberSaveable(group.habitId) { mutableStateOf(setOf<String>()) }
+    var closed by rememberSaveable(group.habitId) { mutableStateOf(setOf<String>()) }
+    UiSection(group.title) {
+        Text(
+            "${counts[ActivityCount.HABIT_REMINDER] ?: 0} reminder cycles · ${counts[ActivityCount.HABIT_DONE] ?: 0} logged · " +
+                "${counts[ActivityCount.HABIT_EARLY] ?: 0} early · ${counts[ActivityCount.HABIT_NFC_SCAN] ?: 0} NFC scans",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (days.isEmpty()) {
+            Text(
+                if (today) "Nothing logged today." else "Nothing logged in the last 7 days.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        days.forEachIndexed { index, day ->
+            val key = day.date.toString()
+            val expanded = if (index == 0) key !in closed else key in open
+            HorizontalDivider()
+            HabitLogDayHeader(context, day, todayDate, expanded) {
+                if (index == 0) closed = if (expanded) closed + key else closed - key
+                else open = if (expanded) open - key else open + key
+            }
+            AnimatedVisibility(expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    day.entries.forEach { HabitLogEntryRow(context, it) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HabitLogDayHeader(
+    context: Context, day: HabitLogDay, today: java.time.LocalDate, expanded: Boolean, onToggle: () -> Unit
+) {
+    val name = when (day.date) {
+        today -> "Today"
+        today.minusDays(1) -> "Yesterday"
+        else -> day.date.format(DateTimeFormatter.ofPattern("EEE, d MMM"))
+    }
+    val summary = habitLogDaySummary(context, day)
+    Row(
+        Modifier.fillMaxWidth()
+            .clickable(onClickLabel = if (expanded) "Hide entries" else "Show entries", onClick = onToggle)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(name, style = MaterialTheme.typography.titleSmall)
+            Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        ExpandChevron(expanded, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** One chevron that turns in place, so the row around it never shifts. */
+@Composable
+private fun ExpandChevron(expanded: Boolean, modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
+    val turn by animateFloatAsState(if (expanded) 180f else 0f, spring(stiffness = 500f), label = "chevron")
+    Icon(painterResource(Symbol.EXPAND.drawable), contentDescription = null, tint = tint,
+        modifier = modifier.size(24.dp).rotate(turn))
+}
+
+private fun habitLogDaySummary(context: Context, day: HabitLogDay): String {
+    val count = day.entries.size
+    return if (day.totalMl > 0) "$count ${if (count == 1) "drink" else "drinks"} · ${waterAmount(context, day.totalMl)}"
+    else "$count logged"
+}
+
+@Composable
+private fun HabitLogEntryRow(context: Context, entry: HabitLogEntry) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        val time = formatHabitLogTime(context, entry)
+        Text(
+            if (entry.millilitres != null) "$time · ${waterAmount(context, entry.millilitres)}" else time,
+            style = MaterialTheme.typography.bodyLarge
+        )
+        Text(
+            formatHabitLogSource(entry),
+            style = MaterialTheme.typography.bodyMedium,
+            color = LocalContentColor.current.copy(alpha = .72f)
+        )
+    }
+}
+
+/** Today's entries for one habit, collapsed by default under the habit's own card. */
+@Composable
+private fun TodayHabitLog(context: Context, entries: List<HabitLogEntry>) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val day = HabitLogDay(localDay(System.currentTimeMillis(), ZoneId.systemDefault()), entries)
+    TextButton(
+        onClick = { expanded = !expanded },
+        enabled = entries.isNotEmpty(),
+        contentPadding = PaddingValues(0.dp)
+    ) {
+        if (entries.isEmpty()) Text("Nothing logged today")
+        else {
+            Text("Today's log · ${habitLogDaySummary(context, day)}")
+            ExpandChevron(expanded, Modifier.padding(start = 4.dp))
+        }
+    }
+    AnimatedVisibility(expanded && entries.isNotEmpty()) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            entries.forEach { HabitLogEntryRow(context, it) }
+        }
+    }
+}
+
+private fun formatHabitLogTime(context: Context, entry: HabitLogEntry): String {
+    val zone = runCatching { ZoneOffset.ofTotalSeconds(entry.offsetSeconds) }.getOrNull() ?: ZoneId.systemDefault()
+    val clock = if (uses24Hours(context)) "HH:mm" else "h:mm a"
+    return Instant.ofEpochMilli(entry.time).atZone(zone).format(DateTimeFormatter.ofPattern(clock))
+}
+
+private fun formatHabitLogSource(entry: HabitLogEntry): String {
+    val source = if (entry.tagLabel != null) "${entry.source.label} (${entry.tagLabel})" else entry.source.label
+    return if (entry.early) "$source · Early" else source
 }

@@ -58,7 +58,8 @@ internal enum class Symbol(@param:DrawableRes val drawable: Int) {
     HABITS(R.drawable.ic_habits),
     SETTINGS(R.drawable.ic_settings),
     PLUS(R.drawable.ic_plus),
-    PLACE(R.drawable.ic_place)
+    PLACE(R.drawable.ic_place),
+    EXPAND(R.drawable.ic_expand)
 }
 
 @Composable

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lets ID-only (no NDEF) stickers reach Tapwell outside its scanner. Each list matches any tag
+     with that technology; unrelated tags are handed on to Android's stock tag viewer. -->
+<resources>
+    <tech-list><tech>android.nfc.tech.NfcA</tech></tech-list>
+    <tech-list><tech>android.nfc.tech.NfcB</tech></tech-list>
+    <tech-list><tech>android.nfc.tech.NfcF</tech></tech-list>
+    <tech-list><tech>android.nfc.tech.NfcV</tech></tech-list>
+</resources>

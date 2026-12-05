@@ -274,4 +274,13 @@ class RulesTest {
         assertFalse(isShortsPlayerId("reel_time_bar"))
         assertFalse(isShortsPlayerId("player_view"))
     }
+
+    @Test
+    fun renamingATagKeepsItsPairingAndRejectsBlankNames() {
+        val tags = mapOf("04a1b2c3" to "Tag 1", "tapwell-tag:x" to "Desk")
+        assertEquals(mapOf("04a1b2c3" to "Kitchen", "tapwell-tag:x" to "Desk"), renamedTags(tags, "04a1b2c3", "  Kitchen "))
+        assertNull(renamedTags(tags, "04a1b2c3", "   "))
+        assertNull(renamedTags(tags, "removed", "Kitchen"))
+        assertEquals(TAG_NAME_MAX, renamedTags(tags, "04a1b2c3", "x".repeat(60))!!["04a1b2c3"]!!.length)
+    }
 }

@@ -54,8 +54,33 @@ private class ScanRequest(
     val detail: String,
     val inlinePrompt: Boolean,
     val label: String?,
+    /** Runs on the NFC thread before [onTag], for tag I/O; a non-null result is shown as the scan error. */
+    val onRawTag: ((android.nfc.Tag, ScannedTag) -> String?)? = null,
+    val doneMessage: String? = null,
     val onTag: (ScannedTag) -> String?
 )
+
+private val NFC_DISPATCH_ACTIONS = setOf(
+    NfcAdapter.ACTION_NDEF_DISCOVERED, NfcAdapter.ACTION_TECH_DISCOVERED, NfcAdapter.ACTION_TAG_DISCOVERED
+)
+
+/**
+ * In-process handoff from a validated widget tap to the main app. An intent extra could be forged by another
+ * app; this can't, so the widget's no-second-confirmation scan stays limited to real widget taps.
+ */
+internal object WidgetHandoff {
+    private var pending: Pair<String, Long>? = null
+
+    fun offer(habitId: String) {
+        pending = habitId to android.os.SystemClock.elapsedRealtime()
+    }
+
+    fun take(): String? {
+        val offered = pending
+        pending = null
+        return offered?.takeIf { android.os.SystemClock.elapsedRealtime() - it.second < 10_000 }?.first
+    }
+}
 
 internal abstract class TapActivity : ComponentActivity() {
     val store by lazy { Store.get(this) }
@@ -67,6 +92,7 @@ internal abstract class TapActivity : ComponentActivity() {
         private set
     private var resumed = false
     private var readerEnabled = false
+    private var dispatchEnabled = false
     private val nfcStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action != NfcAdapter.ACTION_ADAPTER_STATE_CHANGED) return
@@ -115,6 +141,28 @@ internal abstract class TapActivity : ComponentActivity() {
         super.onPause()
     }
 
+    final override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action in NFC_DISPATCH_ACTIONS) {
+            handleForegroundTag(intent)
+            return
+        }
+        onAppIntent(intent)
+    }
+
+    /** Non-NFC intents delivered to an already open screen. NFC dispatches never reach this. */
+    protected open fun onAppIntent(intent: Intent) = Unit
+
+    /** A tag scanned while a Tapwell screen is visible but no scanner is waiting for it. */
+    private fun handleForegroundTag(intent: Intent) {
+        val tag = try {
+            androidx.core.content.IntentCompat.getParcelableExtra(intent, NfcAdapter.EXTRA_TAG, android.nfc.Tag::class.java)
+        } catch (_: android.os.BadParcelableException) {
+            null
+        } ?: return
+        if (!handlePassiveTag(this, tag, dispatchedNdefMessage(intent, tag))) notice("This tag isn’t paired with Tapwell.")
+    }
+
     fun requestNotifications() {
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -148,10 +196,12 @@ internal abstract class TapActivity : ComponentActivity() {
         detail: String,
         inlinePrompt: Boolean = false,
         label: String? = null,
+        onRawTag: ((android.nfc.Tag, ScannedTag) -> String?)? = null,
+        doneMessage: String? = null,
         onTag: (ScannedTag) -> String?
     ) {
         scanError = null
-        request = ScanRequest(slot, title, detail, inlinePrompt, label, onTag)
+        request = ScanRequest(slot, title, detail, inlinePrompt, label, onRawTag, doneMessage, onTag)
         syncReader()
     }
 
@@ -172,6 +222,53 @@ internal abstract class TapActivity : ComponentActivity() {
             if (error == null) Reminders.reconcile(this)
             error
         }
+    }
+
+    /** Widget-initiated logging: an intentional NFC scan logs a matching tag without a second confirmation. */
+    fun widgetLog(habit: Habit) {
+        if (!store.habitSettings(habit).needsNfc) {
+            // A one-tap manual tile still gets a confirmation to avoid accidental logs.
+            if (store.canConfirmHabitLog(habit, null, manualTracking = true)) {
+                HabitTapActivity.prompt(this, habit, null, manualTracking = true)
+            }
+            return
+        }
+        if (!store.hasTags(habit.tagSlot)) {
+            notice("Pair a ${habit.tagLabel} tag in Tapwell first.")
+            return
+        }
+        var logged = false
+        scan(habit.tagSlot, "Scan ${habit.tagLabel} tag", "Scan any tag paired to this habit to log it.") { tag ->
+            when {
+                logged -> null
+                !store.matches(habit.tagSlot, tag) -> "This tag is not paired to ${habit.title}."
+                !store.logHabit(habit, tag, confirmedOutsideReminder = true, manualTracking = true, source = HabitLogSource.WIDGET) ->
+                    "This tag can no longer log this habit."
+                else -> {
+                    logged = true
+                    Reminders.reconcile(this)
+                    null
+                }
+            }
+        }
+    }
+
+    /** Writes Tapwell's app link to one paired sticker so scans outside Tapwell skip Android's app chooser. */
+    fun linkTag(slot: TagSlot) {
+        scan(
+            slot, "Make a ${slot.title} tag open Tapwell",
+            "Hold one paired ${slot.title} tag still against your phone. Tapwell adds a small app link to it; the pairing stays the same.",
+            onRawTag = { tag, reading ->
+                when {
+                    !store.matches(slot, reading) -> "This tag isn’t paired to ${slot.title}."
+                    // Code-paired tags are identified by their text, so rewriting them would break the pairing.
+                    reading.uid == null || !store.matches(slot, ScannedTag(reading.uid)) ->
+                        "This tag is paired by its Tapwell code, so Tapwell won’t rewrite it."
+                    else -> writeTapwellLink(tag, packageName)
+                }
+            },
+            doneMessage = "Tag now opens Tapwell"
+        ) { null }
     }
 
     fun removeTag(slot: TagSlot, tag: PairedTag) {
@@ -205,7 +302,10 @@ internal abstract class TapActivity : ComponentActivity() {
                 onSuccess()
                 return null
             }
-            if (!store.logHabit(habit, tag)) return "This reminder is paused, unavailable, or complete for today."
+            if (!store.logHabit(
+                    habit, tag,
+                    source = if (tag != null) HabitLogSource.NFC else if (fromReminder) HabitLogSource.REMINDER else HabitLogSource.APP
+                )) return "This reminder is paused, unavailable, or complete for today."
             Reminders.reconcile(this)
             if (tag == null) {
                 notice(when (habit) {
@@ -248,11 +348,13 @@ internal abstract class TapActivity : ComponentActivity() {
         val active = request
         if (resumed && active != null) NfcAutomation.enableIfNeeded(this)
         if (resumed && active != null && nfcReady()) {
+            setForegroundDispatch(false)
             if (readerEnabled) nfc?.disableReaderMode(this)
             readerEnabled = true
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             nfc?.enableReaderMode(this, { tag ->
                 val reading = readNfcTag(tag)
+                val prepared = if (reading.identity != null) active.onRawTag?.invoke(tag, reading) else null
                 runOnUiThread {
                     if (request !== active || !resumed) return@runOnUiThread
                     if (reading.identity == null) {
@@ -262,9 +364,9 @@ internal abstract class TapActivity : ComponentActivity() {
                     // The action can close the scanner before Android sees the tag leave the field.
                     nfc?.ignore(tag, TAG_REMOVAL_DEBOUNCE_MS, null, null)
                     val label = active.label ?: store.pairedLabel(active.slot, reading)
-                    val error = active.onTag(reading)
+                    val error = prepared ?: active.onTag(reading)
                     if (error == null) {
-                        TagScanFeedback.show(this, reading, tagScanMessage(active.slot, label))
+                        TagScanFeedback.show(this, reading, active.doneMessage ?: tagScanMessage(active.slot, label))
                         window.decorView.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
                         if (request === active) cancelScan()
                     } else scanError = error
@@ -273,10 +375,35 @@ internal abstract class TapActivity : ComponentActivity() {
                 NfcAdapter.FLAG_READER_NFC_F or NfcAdapter.FLAG_READER_NFC_V or
                 NfcAdapter.FLAG_READER_NFC_BARCODE or
                 NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS, null)
-        } else if (readerEnabled) {
-            nfc?.disableReaderMode(this)
-            readerEnabled = false
-            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            if (readerEnabled) {
+                nfc?.disableReaderMode(this)
+                readerEnabled = false
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+            // With a Tapwell screen in view, take tags directly so Android doesn't ask which app should
+            // open them. Foreground dispatch (unlike reader mode) leaves tap-to-pay card emulation alone.
+            setForegroundDispatch(resumed && nfcReady())
+        }
+    }
+
+    private fun setForegroundDispatch(enabled: Boolean) {
+        if (enabled == dispatchEnabled) return
+        val adapter = nfc ?: return
+        try {
+            if (enabled) {
+                val self = Intent(this, javaClass).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                val pending = android.app.PendingIntent.getActivity(
+                    this, 0, self, android.app.PendingIntent.FLAG_MUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                )
+                adapter.enableForegroundDispatch(this, pending, null, null)
+            } else {
+                adapter.disableForegroundDispatch(this)
+            }
+            dispatchEnabled = enabled
+        } catch (_: IllegalStateException) {
+            // Only allowed while resumed; onResume tries again.
+            dispatchEnabled = false
         }
     }
 
@@ -402,8 +529,15 @@ internal class MainActivity : TapActivity() {
         setContent { TapTheme { Dashboard(this) } }
     }
 
+    /** A destination the Dashboard should switch to, set by a widget handoff. */
+    var requestedTab by mutableStateOf<String?>(null)
+
     override fun onResume() {
         super.onResume()
+        WidgetHandoff.take()?.let(store::habit)?.let { habit ->
+            requestedTab = "HABITS"
+            widgetLog(habit)
+        }
         lifecycleScope.launch { waterHealth.refreshStatus() }
         if (store.waterExportEnabled()) WaterHealth.schedule(this)
         val sync = store.portableSetup.sync()
@@ -490,8 +624,7 @@ internal class GateActivity : TapActivity() {
         super.onUserLeaveHint()
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
+    override fun onAppIntent(intent: Intent) {
         setIntent(intent)
         val incoming = intent.getStringExtra(EXTRA_TARGET).orEmpty()
         if (incoming == target && attemptPending) return

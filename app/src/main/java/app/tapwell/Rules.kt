@@ -20,6 +20,15 @@ internal enum class TagRole(val title: String) {
 internal data class TagSlot(val key: String, val title: String, val habitId: String? = null)
 internal data class PairedTag(val id: String, val label: String)
 
+internal const val TAG_NAME_MAX = 40
+
+/** Renames one paired tag; null when the tag is no longer paired or the name is blank. Pairing ids never change. */
+internal fun renamedTags(entries: Map<String, String>, id: String, name: String): Map<String, String>? {
+    val label = name.trim().take(TAG_NAME_MAX)
+    if (id !in entries || label.isEmpty()) return null
+    return entries + (id to label)
+}
+
 private val unnamedTag = Regex("Tag [0-9]+")
 
 internal fun tagScanMessage(slot: TagSlot, label: String?): String {
@@ -179,7 +188,7 @@ internal fun deferReminder(trigger: Long, now: Long, windows: List<ReminderSnooz
     if (trigger == 0L) 0L else maxOf(trigger, snoozedUntil(windows, maxOf(trigger, now), zone))
 
 internal enum class ActivityCount {
-    FOCUS_PROMPT, FOCUS_LEFT, FOCUS_OPENED, HABIT_REMINDER, HABIT_DONE, HABIT_EARLY
+    FOCUS_PROMPT, FOCUS_LEFT, FOCUS_OPENED, HABIT_REMINDER, HABIT_DONE, HABIT_EARLY, HABIT_NFC_SCAN
 }
 
 internal fun hasPendingAlert(state: HabitState, now: Long): Boolean =

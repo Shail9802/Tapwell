@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
@@ -38,6 +39,34 @@ internal fun ManageTagsDialog(activity: MainActivity, slot: TagSlot, dismiss: ()
     var testCode by rememberSaveable(slot.key) { mutableStateOf<String?>(null) }
     var recovery by rememberSaveable(slot.key) { mutableStateOf(false) }
     LaunchedEffect(tags.size) { label = "" }
+    var renaming by remember(slot.key) { mutableStateOf<PairedTag?>(null) }
+    var newName by rememberSaveable(slot.key) { mutableStateOf("") }
+    renaming?.let { tag ->
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text("Rename tag") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("New scans and log entries use this name; earlier entries keep the old one. The tag stays paired.")
+                    OutlinedTextField(
+                        value = newName,
+                        onValueChange = { newName = it.take(TAG_NAME_MAX) },
+                        label = { Text("Tag name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = newName.isNotBlank(), onClick = {
+                    if (!activity.store.renameTag(slot, tag, newName)) activity.notice("This tag is no longer paired.")
+                    renaming = null
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } }
+        )
+        return
+    }
     if (recovery) {
         AlertDialog(
             onDismissRequest = { recovery = false },
@@ -67,10 +96,16 @@ internal fun ManageTagsDialog(activity: MainActivity, slot: TagSlot, dismiss: ()
                         headlineContent = { Text(tag.label) },
                         supportingContent = { Text(if (tag.id.startsWith(TAGFOLD_PREFIX)) "Tapwell code" else "Physical tag") },
                         trailingContent = {
-                            TextButton(onClick = {
-                                if (tags.size == 1) activity.addTag(slot, label.ifBlank { tag.label }, replace = tag)
-                                else activity.removeTag(slot, tag)
-                            }) { Text(if (tags.size == 1) "Replace" else "Remove") }
+                            Row {
+                                TextButton(onClick = {
+                                    newName = tag.label
+                                    renaming = tag
+                                }) { Text("Rename") }
+                                TextButton(onClick = {
+                                    if (tags.size == 1) activity.addTag(slot, label.ifBlank { tag.label }, replace = tag)
+                                    else activity.removeTag(slot, tag)
+                                }) { Text(if (tags.size == 1) "Replace" else "Remove") }
+                            }
                         },
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent)
                     )
@@ -78,7 +113,7 @@ internal fun ManageTagsDialog(activity: MainActivity, slot: TagSlot, dismiss: ()
                 }
                 OutlinedTextField(
                     value = label,
-                    onValueChange = { label = it.take(40) },
+                    onValueChange = { label = it.take(TAG_NAME_MAX) },
                     label = { Text("Tag name (optional)") },
                     placeholder = { Text("Home or work") },
                     singleLine = true,
@@ -86,6 +121,14 @@ internal fun ManageTagsDialog(activity: MainActivity, slot: TagSlot, dismiss: ()
                 )
                 if (tags.isNotEmpty()) {
                     Text("Add or replace a tag by scanning the new tag. Removing a tag still asks for a paired tag.", style = MaterialTheme.typography.bodySmall)
+                    if (tags.any { !it.id.startsWith(TAGFOLD_PREFIX) }) {
+                        Text(
+                            "If Android asks which app should open a tag, add Tapwell’s app link to the sticker. " +
+                                "Works with empty, writable stickers; Tapwell never overwrites other data.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        TextButton(onClick = { activity.linkTag(slot) }) { Text("Make a tag open Tapwell") }
+                    }
                     if (supportsHabitTagRecovery(slot)) {
                         TextButton(onClick = { recovery = true }) { Text("Lost access to these tags?") }
                     }

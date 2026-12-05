@@ -45,7 +45,10 @@ class HabitTapActivity : ComponentActivity() {
                     confirmButton = {
                         TextButton(onClick = {
                             if (isFinishing) return@TextButton
-                            if (validRequest() && store.logHabit(habit, tag, confirmedOutsideReminder = true, manualTracking = manualTracking)) {
+                            if (validRequest() && store.logHabit(
+                                    habit, tag, confirmedOutsideReminder = true, manualTracking = manualTracking,
+                                    source = if (tag != null) HabitLogSource.NFC else HabitLogSource.APP
+                                )) {
                                 Reminders.reconcile(this)
                                 Toast.makeText(this, if (habit == Habit.WATER) "Drink logged" else "Habit logged", Toast.LENGTH_SHORT).show()
                             } else {

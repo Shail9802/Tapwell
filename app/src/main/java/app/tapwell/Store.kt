@@ -139,6 +139,14 @@ internal class Store private constructor(context: Context) {
         return null
     }
 
+    /** Nicknames are labels only, so renaming needs no scan; it syncs like other tag changes. */
+    fun renameTag(slot: TagSlot, tag: PairedTag, name: String): Boolean {
+        if (!slotAvailable(slot)) return false
+        val updated = renamedTags(tagEntries(slot), tag.id, name) ?: return false
+        prefs.edit().putString("${slot.key}_list", JSONObject(updated).toString()).remove(slot.key).apply()
+        return true
+    }
+
     fun removeTag(slot: TagSlot, tag: PairedTag, approval: ScannedTag): Boolean {
         val entries = tagEntries(slot)
         if (!slotAvailable(slot) || entries.size <= 1 || tag.id !in entries || !approval.matches(entries.keys)) return false
@@ -364,7 +372,7 @@ internal class Store private constructor(context: Context) {
 
     fun logHabit(
         habit: Habit, tag: ScannedTag?, now: Long = System.currentTimeMillis(), confirmedOutsideReminder: Boolean = false,
-        manualTracking: Boolean = false
+        manualTracking: Boolean = false, source: HabitLogSource = if (tag != null) HabitLogSource.NFC else HabitLogSource.APP
     ): Boolean {
         val current = habit(habit.id) ?: return false
         val settings = habitSettings(current)
@@ -372,10 +380,24 @@ internal class Store private constructor(context: Context) {
         val state = habitState(current, now)
         if (state.dueAt == 0L && !manualTracking &&
             !(confirmedOutsideReminder && current == Habit.WATER && state.loggedMl >= settings.goalMl)) return false
-        val counts = if (now < state.dueAt) listOf(ActivityCount.HABIT_DONE, ActivityCount.HABIT_EARLY)
-            else listOf(ActivityCount.HABIT_DONE)
+        val early = now < state.dueAt
+        val counts = buildList {
+            add(ActivityCount.HABIT_DONE)
+            if (early) add(ActivityCount.HABIT_EARLY)
+            if (tag != null) add(ActivityCount.HABIT_NFC_SCAN)
+        }
+        val tagLabel = tag?.let { pairedLabel(current.tagSlot, it) }
+        val logEntry = newHabitLogEntry(
+            habit = current,
+            time = now,
+            millilitres = if (current == Habit.WATER) settings.servingMl else null,
+            source = source,
+            tagLabel = tagLabel,
+            early = early
+        )
         val next = completeHabit(current, settings, state, now, manualTracking)
         val edit = prefs.edit().putHabit(current, next).putActivity(current.id, counts, now)
+            .putString("habit_logs", encodeHabitLogs(retainHabitLogs(habitLogs() + logEntry, now)))
         if (current == Habit.WATER) {
             val event = newWaterEvent(now, settings.servingMl, waterExportEnabled(), waterDestination())
             edit.putString("water_events", encodeWaterEvents(retainWaterEvents(waterEvents(), now) + event))
@@ -384,6 +406,8 @@ internal class Store private constructor(context: Context) {
         if (current == Habit.WATER && waterExportEnabled()) WaterHealth.schedule(application)
         return true
     }
+
+    fun habitLogs(): List<HabitLogEntry> = decodeHabitLogs(prefs.getString("habit_logs", "[]")!!)
 
     fun waterEvents(): List<WaterEvent> = decodeWaterEvents(prefs.getString("water_events", "[]")!!)
 
