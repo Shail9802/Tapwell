@@ -32,10 +32,17 @@ internal data class DaySummary(
     val sources: Map<HabitLogSource, Int> = emptyMap(),
     /** Minutes between consecutive logs on this day (gaps over six hours are ignored). */
     val gapCount: Int = 0,
-    val gapSum: Int = 0
+    val gapSum: Int = 0,
+    /**
+     * Reminder-timed logs by the local hour they were due, and how many of those waited [LATE_MINUTES] or more.
+     * Logs due inside a quiet-hours or meal pause aren't counted, so a working pause doesn't look like a delay.
+     */
+    val dueHours: List<Int> = List(24) { 0 },
+    val lateHours: List<Int> = List(24) { 0 }
 ) {
     init {
         require(hours.size == 24 && count >= 0 && hours.all { it >= 0 })
+        require(dueHours.size == 24 && lateHours.size == 24 && dueHours.all { it >= 0 } && lateHours.all { it >= 0 })
         require(goalMinute == null || goalMinute in 0 until 1440)
     }
 }
@@ -43,6 +50,8 @@ internal data class DaySummary(
 internal typealias HabitDays = Map<String, Map<LocalDate, DaySummary>>
 
 internal const val DAILY_RETENTION_DAYS = 400L
+/** A reminder answered this late counts towards a possible meal break at that hour. */
+internal const val LATE_MINUTES = 20
 /** Offsets are capped so one overnight quiet period can't swamp the averages. */
 private const val OFFSET_CAP = 180
 
@@ -56,13 +65,15 @@ private fun minuteOfDay(time: Long, offsetSeconds: Int, zone: ZoneId): Pair<Loca
 
 /** Adds one log to the summary. [previousTime] is the habit's previous log on the same day, if any. */
 internal fun HabitDays.record(
-    entry: HabitLogEntry, previousTime: Long?, goalMetNow: Boolean, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()
+    entry: HabitLogEntry, previousTime: Long?, goalMetNow: Boolean, today: LocalDate, zone: ZoneId = ZoneId.systemDefault(),
+    duePaused: Boolean = false
 ): HabitDays {
     val (day, minute) = minuteOfDay(entry.time, entry.offsetSeconds, zone)
     val days = this[entry.habitId].orEmpty()
     val old = days[day] ?: DaySummary()
     val offset = entry.dueAt?.let { dueOffsetMinutes(entry.time, it).coerceIn(-OFFSET_CAP, OFFSET_CAP) }
     val gap = previousTime?.let { ((entry.time - it) / 60_000).toInt() }?.takeIf { it in 1..360 }
+    val dueHour = entry.dueAt?.takeIf { !duePaused }?.let { minuteOfDay(it, entry.offsetSeconds, zone).second / 60 }
     val updated = old.copy(
         count = old.count + 1,
         hours = old.hours.toMutableList().also { it[minute / 60]++ },
@@ -73,7 +84,10 @@ internal fun HabitDays.record(
         onTime = old.onTime + if (offset != null && abs(offset) <= 10) 1 else 0,
         sources = old.sources + (entry.source to (old.sources[entry.source] ?: 0) + 1),
         gapCount = old.gapCount + if (gap != null) 1 else 0,
-        gapSum = old.gapSum + (gap ?: 0)
+        gapSum = old.gapSum + (gap ?: 0),
+        dueHours = if (dueHour == null) old.dueHours else old.dueHours.toMutableList().also { it[dueHour]++ },
+        lateHours = if (dueHour == null || (offset ?: 0) < LATE_MINUTES) old.lateHours
+            else old.lateHours.toMutableList().also { it[dueHour]++ }
     )
     val oldest = today.minusDays(DAILY_RETENTION_DAYS)
     return this + (entry.habitId to (days + (day to updated)).filterKeys { !it.isBefore(oldest) })
@@ -125,6 +139,7 @@ internal fun encodeHabitDays(days: HabitDays): String = JSONObject().apply {
             if (s.timed > 0) put("timed", s.timed).put("offset", s.offsetSum).put("onTime", s.onTime)
             put("src", JSONObject().apply { for ((source, n) in s.sources) put(source.name, n) })
             if (s.gapCount > 0) put("gaps", s.gapCount).put("gapSum", s.gapSum)
+            if (s.dueHours.any { it > 0 }) put("dh", JSONArray(s.dueHours)).put("lh", JSONArray(s.lateHours))
         })
     })
 }.toString()
@@ -141,6 +156,7 @@ internal fun decodeHabitDays(encoded: String): HabitDays {
             val d = byDay.getJSONObject(key)
             val hours = d.getJSONArray("h").let { array -> (0 until array.length()).map { array.getInt(it) } }
             val src = d.optJSONObject("src") ?: JSONObject()
+            fun hourly(key: String) = d.optJSONArray(key)?.let { array -> (0 until array.length()).map { array.getInt(it) } } ?: List(24) { 0 }
             LocalDate.parse(key) to DaySummary(
                 count = d.getInt("n").also { require(it in 0..10_000) },
                 hours = hours,
@@ -153,7 +169,9 @@ internal fun decodeHabitDays(encoded: String): HabitDays {
                     HabitLogSource.entries.firstOrNull { it.name == name }?.let { it to src.getInt(name).also { n -> require(n >= 0) } }
                 }.toMap(),
                 gapCount = d.optInt("gaps").also { require(it >= 0) },
-                gapSum = d.optInt("gapSum").also { require(it >= 0) }
+                gapSum = d.optInt("gapSum").also { require(it >= 0) },
+                dueHours = hourly("dh"),
+                lateHours = hourly("lh")
             )
         }
     }
@@ -270,10 +288,14 @@ internal fun suggestedIntervalMinutes(insights: HabitInsights, currentMinutes: I
     return suggestion.takeIf { it != currentMinutes }
 }
 
+/** "10 min", "2 hr", "1 hr 5 min". */
+internal fun spanText(minutes: Int): String {
+    val size = abs(minutes)
+    return if (size < 60) "$size min" else if (size % 60 == 0) "${size / 60} hr" else "${size / 60} hr ${size % 60} min"
+}
+
 /** "10 min late", "5 min early", "On time", "1 hr 5 min late". */
 internal fun dueOffsetText(minutes: Int): String {
     if (abs(minutes) < 1) return "On time"
-    val size = abs(minutes)
-    val text = if (size < 60) "$size min" else if (size % 60 == 0) "${size / 60} hr" else "${size / 60} hr ${size % 60} min"
-    return if (minutes > 0) "$text late" else "$text early"
+    return if (minutes > 0) "${spanText(minutes)} late" else "${spanText(minutes)} early"
 }

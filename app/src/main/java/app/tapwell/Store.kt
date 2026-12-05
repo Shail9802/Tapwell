@@ -58,16 +58,104 @@ internal class Store private constructor(context: Context) {
 
     fun mealSnoozes(): List<MealSnooze> = Meal.entries.map(::mealSnooze)
 
-    fun saveMealSnoozes(windows: Map<Meal, MealSnooze>) {
+    /** The meal break on workdays ([DayType.WORK], the main window) or days off, which default to the same times. */
+    fun mealSnooze(meal: Meal, type: DayType): MealSnooze {
+        val main = mealSnooze(meal)
+        if (type == DayType.WORK) return main
+        val key = "snooze_${meal.name}_off"
+        return main.copy(startMinute = prefs.getInt("${key}_start", main.startMinute), endMinute = prefs.getInt("${key}_end", main.endMinute))
+    }
+
+    /** Saves a meal break; [type] null keeps days off on the same times as workdays. */
+    fun saveMealWindow(meal: Meal, type: DayType?, enabled: Boolean, startMinute: Int, endMinute: Int) {
+        if (startMinute !in 0..1439 || endMinute !in 0..1439 || endMinute <= startMinute) return
+        val key = "snooze_${meal.name}"
         prefs.edit().apply {
-            for ((meal, window) in windows) {
-                val key = "snooze_${meal.name}"
-                putBoolean("${key}_enabled", window.enabled)
-                putInt("${key}_start", window.startMinute)
-                putInt("${key}_end", window.endMinute)
-            }
+            putBoolean("${key}_enabled", enabled)
+            if (type != DayType.OFF) putInt("${key}_start", startMinute).putInt("${key}_end", endMinute)
+            if (type != DayType.WORK) putInt("${key}_off_start", startMinute).putInt("${key}_off_end", endMinute)
         }.apply()
     }
+
+    fun workDays(): Int = prefs.getInt("work_days", 31).takeIf { it in 1..ALL_DAYS } ?: 31
+
+    fun mealPrompts(): Boolean = prefs.getBoolean("meal_prompts", true)
+    /** Minutes Water reminders wait after a logged meal ends; 0 turns the wait off. */
+    fun mealWaterWait(): Int = prefs.getInt("meal_water_wait", 30).coerceIn(0, 120)
+    /** Minutes added when you're not done yet. */
+    fun mealExtend(): Int = prefs.getInt("meal_extend", 5).coerceIn(1, 60)
+
+    fun saveMealOptions(prompts: Boolean, waterWait: Int, extend: Int) {
+        prefs.edit().putBoolean("meal_prompts", prompts).putInt("meal_water_wait", waterWait.coerceIn(0, 120))
+            .putInt("meal_extend", extend.coerceIn(1, 60)).apply()
+    }
+
+    fun busyPauses(): List<BusyPause> = runCatching { decodeBusyPauses(prefs.getString("busy_pauses", "[]")!!) }.getOrDefault(emptyList())
+
+    fun saveBusyPauses(pauses: List<BusyPause>) {
+        prefs.edit().putString("busy_pauses", encodeBusyPauses(pauses.take(20))).apply()
+    }
+
+    fun mealDismissed(): Set<String> = prefs.getStringSet("meal_dismissed", emptySet()).orEmpty()
+
+    fun dismissMealHours(keys: Collection<String>) {
+        prefs.edit().putStringSet("meal_dismissed", (mealDismissed() + keys).toSet()).apply()
+    }
+
+    fun mealLog(): List<MealEntry> = runCatching { decodeMealLog(prefs.getString(MEAL_LOG_KEY, "[]")!!) }.getOrDefault(emptyList())
+
+    fun activeMeal(): ActiveMeal? = prefs.getString("meal_active", null)?.let(::decodeActiveMeal)
+
+    fun startMeal(meal: Meal, now: Long): ActiveMeal {
+        activeMeal()?.let { return it }
+        val active = ActiveMeal(meal, now, now + expectedMealMinutes(mealLog(), meal) * MINUTE)
+        prefs.edit().putString("meal_active", encodeActiveMeal(active)).remove("meal_prompt_shown").apply()
+        return active
+    }
+
+    fun markMealAsked(now: Long) {
+        val active = activeMeal() ?: return
+        prefs.edit().putString("meal_active", encodeActiveMeal(active.copy(askedAt = now))).apply()
+    }
+
+    /** "Not yet": ask again after the configured extension. */
+    fun extendMeal(now: Long) {
+        val active = activeMeal() ?: return
+        prefs.edit().putString("meal_active", encodeActiveMeal(active.copy(askAt = now + mealExtend() * MINUTE, askedAt = 0))).apply()
+    }
+
+    /** Ends the meal in progress at [end], logs it, and holds Water reminders for the after-meal wait. */
+    fun finishMeal(end: Long, auto: Boolean): MealEntry? {
+        val active = activeMeal() ?: return null
+        val entry = runCatching { newMealEntry(active.meal, active.start, maxOf(end, active.start + MINUTE), auto) }.getOrNull()
+        prefs.edit().apply {
+            remove("meal_active")
+            if (entry != null) {
+                putString(MEAL_LOG_KEY, encodeMealLog(retainMeals(mealLog() + entry, end)))
+                val wait = mealWaterWait()
+                if (wait > 0) putLong("meal_water_until", entry.end + wait * MINUTE) else remove("meal_water_until")
+            }
+        }.apply()
+        return entry
+    }
+
+    fun cancelMeal() {
+        prefs.edit().remove("meal_active").apply()
+    }
+
+    fun skipMealPrompt(key: String) {
+        prefs.edit().putString("meal_prompt_skipped", key).apply()
+    }
+
+    fun mealPromptSkipped(): String? = prefs.getString("meal_prompt_skipped", null)
+    fun mealPromptShown(): String? = prefs.getString("meal_prompt_shown", null)
+    fun markMealPromptShown(key: String) { prefs.edit().putString("meal_prompt_shown", key).apply() }
+
+    /** Until when reminders are paused by a meal in progress. */
+    fun mealPauseUntil(now: Long): Long = activeMeal()?.pausedUntil()?.takeIf { it > now } ?: 0L
+
+    /** Until when Water reminders wait after the last meal. */
+    fun waterWaitUntil(now: Long): Long = prefs.getLong("meal_water_until", 0).takeIf { it > now } ?: 0L
 
     fun quietHours(): QuietHours = QuietHours(
         enabled = prefs.getBoolean("quiet_hours_enabled", true),
@@ -84,8 +172,20 @@ internal class Store private constructor(context: Context) {
             .apply()
     }
 
-    fun reminderSnoozes(): List<ReminderSnooze> =
-        mealSnoozes() + quietHours().let { ReminderSnooze(it.enabled, it.startMinute, it.endMinute) }
+    fun reminderSnoozes(): List<ReminderSnooze> {
+        val work = workDays()
+        val today = localDay(System.currentTimeMillis(), ZoneId.systemDefault())
+        // A meal already logged today ends today's break for that meal; a break still waiting for the meal holds.
+        val eatenToday = mealLog().filter { it.date(ZoneId.systemDefault()) == today }.map { it.meal }.toSet()
+        val meals = Meal.entries.flatMap { meal ->
+            val except = today.takeIf { meal in eatenToday }
+            listOf(
+                mealSnooze(meal, DayType.WORK).copy(days = work, except = except),
+                mealSnooze(meal, DayType.OFF).copy(days = ALL_DAYS and work.inv(), except = except)
+            )
+        }
+        return meals + busyPauses().map { it.snooze() } + quietHours().let { ReminderSnooze(it.enabled, it.startMinute, it.endMinute) }
+    }
 
     fun sleepSessionUntil(): Long = SleepStore(application).quietUntil()
 
@@ -404,7 +504,12 @@ internal class Store private constructor(context: Context) {
         val today = localDay(now, ZoneId.systemDefault())
         val previousToday = logs.filter { it.habitId == current.id && it.localDate() == today }.maxOfOrNull { it.time }
         val known = habitDays()
-        val days = known.record(logEntry, previousToday, dayComplete && known[current.id]?.get(today)?.goalMinute == null, today)
+        // A reminder due inside quiet hours or a meal break was meant to wait, so it doesn't suggest a new break.
+        val duePaused = state.dueAt > 0 && (snoozedUntil(reminderSnoozes(), state.dueAt, ZoneId.systemDefault()) > 0 ||
+            activeMeal()?.let { state.dueAt >= it.start } == true ||
+            mealLog().any { state.dueAt in it.start..it.end })
+        val days = known.record(logEntry, previousToday, dayComplete && known[current.id]?.get(today)?.goalMinute == null, today,
+            duePaused = duePaused)
         val edit = prefs.edit().putHabit(current, next).putActivity(current.id, counts, now)
             .putString("habit_logs", encodeHabitLogs(retainHabitLogs(logs + logEntry, now)))
             .putString(PROGRESS_KEY, encodeProgress(progress))
@@ -552,6 +657,7 @@ internal class Store private constructor(context: Context) {
     companion object {
         const val PROGRESS_KEY = "habit_progress"
         const val DAYS_KEY = "habit_days"
+        const val MEAL_LOG_KEY = "meal_log"
         private var instance: Store? = null
         fun get(context: Context): Store = instance ?: Store(context.applicationContext).also { instance = it }
     }

@@ -157,8 +157,19 @@ internal enum class Meal(val title: String, val startMinute: Int, val endMinute:
     DINNER("Dinner", 19 * 60 + 30, 21 * 60 + 30)
 }
 
-/** A local-time reminder pause. A lower end time means the pause continues into the next day. */
-internal data class ReminderSnooze(val enabled: Boolean, val startMinute: Int, val endMinute: Int)
+internal const val ALL_DAYS = 127
+
+/** True when [days], a Monday-first bit mask, includes the date's weekday. */
+internal fun Int.hasDay(date: java.time.LocalDate): Boolean = this and (1 shl (date.dayOfWeek.value - 1)) != 0
+
+/**
+ * A local-time reminder pause. A lower end time means the pause continues into the next day. [days] is a
+ * Monday-first bit mask of the days a pause can start on; [except] skips one day, such as a meal already finished.
+ */
+internal data class ReminderSnooze(
+    val enabled: Boolean, val startMinute: Int, val endMinute: Int,
+    val days: Int = ALL_DAYS, val except: java.time.LocalDate? = null
+)
 
 internal typealias MealSnooze = ReminderSnooze
 
@@ -172,7 +183,7 @@ internal fun snoozedUntil(windows: List<ReminderSnooze>, at: Long, zone: ZoneId)
     val date = Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
     return windows.filter { it.enabled && it.startMinute != it.endMinute }.mapNotNull { window ->
         val startDays = if (window.endMinute < window.startMinute) listOf(date.minusDays(1), date) else listOf(date)
-        startDays.mapNotNull { startDay ->
+        startDays.filter { window.days.hasDay(it) && it != window.except }.mapNotNull { startDay ->
             val start = startDay.atStartOfDay().plusMinutes(window.startMinute.toLong()).atZone(zone).toInstant().toEpochMilli()
             val endDay = if (window.endMinute < window.startMinute) startDay.plusDays(1) else startDay
             val end = endDay.atStartOfDay().plusMinutes(window.endMinute.toLong()).atZone(zone).toInstant().toEpochMilli()

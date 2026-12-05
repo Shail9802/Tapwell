@@ -11,8 +11,8 @@ import org.json.JSONObject
  */
 internal enum class BackupPart(val title: String, val detail: String) {
     TAGS("Tags", "Paired NFC and QR tags and their names"),
-    SETTINGS("Settings", "Focus apps, habits, reminders, quiet hours, meal times, work break, units and sleep preferences"),
-    HISTORY("History", "Habit logs, today’s progress, streaks and badges, a year of insights, water history, activity counts and the sleep diary")
+    SETTINGS("Settings", "Focus apps, habits, reminders, quiet hours, meal times, busy times, work break, units and sleep preferences"),
+    HISTORY("History", "Habit logs, today’s progress, streaks and badges, a year of insights, logged meals, water history, activity counts and the sleep diary")
 }
 
 internal enum class RestoreMode { MERGE, REPLACE }
@@ -39,11 +39,11 @@ internal const val SLEEP_PREFIX = "sleep:"
 private const val UUID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 private const val HABIT = "(?:WATER|STAND|$UUID)"
 private val tagKey = Regex("tag_(?:FOCUS|WATER|STAND)(?:_list)?|${UUID}_tag(?:_list)?")
-private val historyKey = Regex("habit_logs|habit_progress|habit_days|water_events|activity_\\d{4}-\\d{2}-\\d{2}|${HABIT}_(?:day|logged|due)|sleep:nights")
+private val historyKey = Regex("habit_logs|habit_progress|habit_days|meal_log|water_events|activity_\\d{4}-\\d{2}-\\d{2}|${HABIT}_(?:day|logged|due)|sleep:nights")
 private val settingKey = Regex(
     "locks|unlock_minutes|wallpaper_colors|reminder_chime|custom_habits|" +
         "work_(?:enabled|days|start|end|minutes|radius|latitude|longitude)|quiet_hours_(?:enabled|start|end)|" +
-        "snooze_[A-Z]{1,20}_(?:enabled|start|end)|units_(?:country|system)|clock_format|daily_limit_[A-Za-z0-9._-]{1,250}|" +
+        "snooze_[A-Z]{1,20}_(?:enabled|start|end|off_start|off_end)|meal_(?:prompts|water_wait|extend|dismissed)|busy_pauses|units_(?:country|system)|clock_format|daily_limit_[A-Za-z0-9._-]{1,250}|" +
         "${HABIT}_(?:enabled|minutes|goal|serving|needs_nfc|repeats|retry_minutes|interval_seconds|repeat_seconds)|" +
         "${UUID}_title|sleep:(?:age|wake)"
 )
@@ -129,6 +129,12 @@ private fun validate(key: String, value: Any) {
         tagKey.matches(key) -> require(value is String && value.length in 1..256)
         key.startsWith("units_") || key == "clock_format" -> require(value is String && value.length <= 40)
         key == "habit_logs" -> require(value is String && runCatching { JSONArray(value) }.isSuccess)
+        key == "meal_log" -> require(value is String && runCatching { decodeMealLog(value) }.isSuccess) { "Invalid meal log" }
+        key == "busy_pauses" -> require(value is String && runCatching { decodeBusyPauses(value) }.isSuccess) { "Invalid busy times" }
+        key == "meal_prompts" -> require(value is Boolean)
+        key == "meal_water_wait" -> ints(0..120)
+        key == "meal_extend" -> ints(1..60)
+        key == "meal_dismissed" -> require(value is Set<*> && value.size <= 200 && value.all { it is String && it.length <= 40 })
         key == "habit_days" -> require(value is String && runCatching { decodeHabitDays(value) }.isSuccess) { "Invalid insights record" }
         key == "habit_progress" -> require(value is String && runCatching { decodeProgress(value) }.isSuccess) { "Invalid streak record" }
         key == "water_events" -> require(value is String && runCatching { decodeWaterEvents(value) }.isSuccess)
@@ -192,7 +198,8 @@ internal fun settingGroup(key: String): String = when {
     key == "reminder_chime" -> "sound"
     key.startsWith("work_") -> "work"
     key.startsWith("quiet_hours_") -> "quiet"
-    key.startsWith("snooze_") -> "meals"
+    key.startsWith("snooze_") || key.startsWith("meal_") -> "meals"
+    key == "busy_pauses" -> "busy"
     key.startsWith("units_") || key == "clock_format" -> "region"
     key.startsWith("daily_limit_") -> "limits"
     key.startsWith(SLEEP_PREFIX) -> "sleep"
@@ -208,6 +215,7 @@ internal fun groupTitle(group: String, phone: Map<String, Any>, backup: Map<Stri
     "work" -> "Work break"
     "quiet" -> "Quiet hours"
     "meals" -> "Meal times"
+    "busy" -> "Busy times"
     "region" -> "Region, units and clock"
     "limits" -> "Daily app limits"
     "sleep" -> "Sleep preferences"
@@ -365,6 +373,15 @@ internal fun planRestore(
             val added = kept.count { entry -> local.none { it.id == entry.id } }
             if (kept.toSet() != local.toSet()) set("habit_logs", encodeHabitLogs(kept))
             if (added > 0) summary += "Added $added habit log ${if (added == 1) "entry" else "entries"}"
+        }
+        // Meals combine by entry id; this phone's copy wins on a shared id.
+        (backup["meal_log"] as? String)?.let { encoded ->
+            val local = runCatching { decodeMealLog(phone["meal_log"] as? String ?: "[]") }.getOrDefault(emptyList())
+            val incoming = decodeMealLog(encoded)
+            val kept = retainMeals(if (merge) mergeMealLogs(local, incoming) else incoming, now)
+            val added = kept.count { entry -> local.none { it.id == entry.id } }
+            if (kept.toSet() != local.toSet()) set("meal_log", encodeMealLog(kept))
+            if (added > 0) summary += "Added $added logged ${if (added == 1) "meal" else "meals"}"
         }
         // Insights summaries: for a day both copies have, the one with more logs wins.
         (backup["habit_days"] as? String)?.let { encoded ->

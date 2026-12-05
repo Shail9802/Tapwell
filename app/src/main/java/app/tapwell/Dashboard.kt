@@ -93,7 +93,7 @@ internal fun Dashboard(activity: MainActivity) {
     val store = activity.store
     val now = liveNow(store)
     var tab by rememberSaveable {
-        mutableStateOf(if (activity.intent.getStringExtra("open_tab") == "STATS") Tab.STATS else Tab.FOCUS)
+        mutableStateOf(when (activity.intent.getStringExtra("open_tab")) { "STATS" -> Tab.STATS; "HABITS" -> Tab.HABITS; else -> Tab.FOCUS })
     }
     var setupSection by rememberSaveable { mutableStateOf("Reminders") }
     val requestedTab = activity.requestedTab
@@ -416,6 +416,7 @@ private fun HabitsPage(
             HabitCard(activity, habit, now, onConfigure = { editingId = habit.id }, onManageTags = { manageTags(habit.tagSlot) })
         }
     }
+    MealCard(activity, now)
     editingId?.let { id ->
         val habit = store.habit(id)
         if (id.isEmpty() || habit != null) {
@@ -454,13 +455,17 @@ private fun HabitCard(activity: MainActivity, habit: Habit, now: Long, onConfigu
     val state = store.habitState(habit, now)
     val needsPairing = settings.needsNfc && !store.hasTags(habit.tagSlot)
     val zone = ZoneId.systemDefault()
-    val pausedUntil = snoozedUntil(store.reminderSnoozes(), now, zone)
+    val meal = store.activeMeal()
+    val waterWait = if (habit == Habit.WATER) store.waterWaitUntil(now) else 0L
+    val pausedUntil = maxOf(snoozedUntil(store.reminderSnoozes(), now, zone), store.mealPauseUntil(now), waterWait)
     val sleepEnds = quietUntil(store.quietHours(), now, zone)
     val status = when {
         !settings.enabled -> "Paused · every ${durationText(settings.intervalMillis)} when on"
         needsPairing -> "Pair a tag to start reminders"
         state.dueAt == 0L -> "Daily goal complete"
         state.dueAt <= now && sleepEnds > now -> "Quiet until ${formatReminderTime(sleepEnds, now)}"
+        state.dueAt <= now && meal != null -> "Paused while you have ${meal.meal.title.lowercase()}"
+        state.dueAt <= now && waterWait > now && waterWait >= pausedUntil -> "After your meal · resumes ${formatReminderTime(waterWait, now)}"
         state.dueAt <= now && pausedUntil > now -> "Paused until ${formatReminderTime(pausedUntil, now)}"
         state.dueAt <= now && settings.repeats -> "Waiting for completion · repeats every ${durationText(settings.repeatMillis)}"
         state.dueAt <= now -> "Waiting for completion"
@@ -534,6 +539,7 @@ private fun SetupPage(
     var waterHealth by rememberSaveable { mutableStateOf(false) }
     var quietHours by rememberSaveable { mutableStateOf(false) }
     var mealSnoozes by rememberSaveable { mutableStateOf(false) }
+    var busyTimes by rememberSaveable { mutableStateOf(false) }
     var about by rememberSaveable { mutableStateOf(false) }
     var advanced by rememberSaveable { mutableStateOf(false) }
     PageHeading("Settings", "Reminders, tags and your account.")
@@ -566,9 +572,16 @@ private fun SetupPage(
     SetupRow("Quiet hours", if (hours.enabled) "Reminders pause ${clockText(activity, hours.startMinute)}–${clockText(activity, hours.endMinute)}." else "Let your reminders rest while you sleep.", "Open",
         activity.store.quietHours().enabled) { quietHours = true }
     if (quietHours) QuietHoursDialog(activity, dismiss = { quietHours = false })
-    SetupRow("Meal breaks", "Pause reminders during lunch and dinner.", "Open",
-        activity.store.mealSnoozes().any { it.enabled }) { mealSnoozes = true }
-    if (mealSnoozes) MealSnoozeDialog(activity, dismiss = { mealSnoozes = false })
+    val meals = Meal.entries.filter { activity.store.mealSnooze(it).enabled }
+    SetupRow("Meal breaks", if (meals.isEmpty()) "Pause reminders during lunch and dinner." else meals.joinToString(" · ") { meal ->
+        activity.store.mealSnooze(meal).let { "${meal.title} ${clockText(activity, it.startMinute)}–${clockText(activity, it.endMinute)}" }
+    }, "Open", meals.isNotEmpty()) { mealSnoozes = true }
+    if (mealSnoozes) MealBreaksDialog(activity, dismiss = { mealSnoozes = false })
+    val busy = activity.store.busyPauses().filter { it.enabled }
+    SetupRow("Busy times", if (busy.isEmpty()) "Pause reminders during meetings, classes or other regular busy times."
+        else busy.joinToString(" · ") { "${it.name} ${clockText(activity, it.startMinute)}–${clockText(activity, it.endMinute)}" },
+        "Open", busy.isNotEmpty()) { busyTimes = true }
+    if (busyTimes) BusyTimesDialog(activity, dismiss = { busyTimes = false })
     }
     if (visibleSection == "App") {
     val googleUser = remember(revision) { activity.store.googleUser() }

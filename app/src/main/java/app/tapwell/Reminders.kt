@@ -36,7 +36,9 @@ internal object Reminders {
         val now = System.currentTimeMillis()
         val zone = ZoneId.systemDefault()
         val snoozes = store.reminderSnoozes()
-        val sessionEnds = store.sleepSessionUntil().takeIf { it > now } ?: 0L
+        // A bedtime routine or a meal in progress holds every reminder until it ends.
+        val sessionEnds = maxOf(store.sleepSessionUntil().takeIf { it > now } ?: 0L, store.mealPauseUntil(now))
+        val waterWait = store.waterWaitUntil(now)
         val pausedNow = maxOf(snoozedUntil(snoozes, now, zone), sessionEnds)
         val sleepEnds = maxOf(quietUntil(store.quietHours(), now, zone), sessionEnds)
         val popups = arrayListOf<String>()
@@ -54,6 +56,8 @@ internal object Reminders {
             if (sleepEnds > now) notifications.cancel(notificationTag(habit), notificationId(habit))
             var trigger = deferReminder(reminderTrigger(settings, state), now, snoozes, zone)
             if (trigger > 0 && sessionEnds > now) trigger = maxOf(trigger, sessionEnds)
+            // Water waits a little after a meal; logging it early is still fine.
+            if (trigger > 0 && habit == Habit.WATER && waterWait > now) trigger = maxOf(trigger, waterWait)
             if (state.sentAt == 0L) notifications.cancel(notificationTag(habit), notificationId(habit))
             if (trigger in 1..now) {
                 if (notificationsAllowed(context)) {
@@ -64,7 +68,7 @@ internal object Reminders {
                 } else {
                     trigger = now + DEFAULT_RETRY_MINUTES * MINUTE
                 }
-            } else if (pausedNow == 0L && habit == Habit.WATER && hasPendingAlert(state, now) &&
+            } else if (pausedNow == 0L && waterWait == 0L && habit == Habit.WATER && hasPendingAlert(state, now) &&
                 notificationsAllowed(context) && notifications.activeNotifications.none {
                     it.id == notificationId(Habit.WATER) && it.notification.deleteIntent != null
                 }
@@ -89,6 +93,7 @@ internal object Reminders {
         if (popups.isNotEmpty()) {
             showPopup(context, notifications, reminderScreen(context).putStringArrayListExtra(ReminderActivity.EXTRA_POPUPS, popups))
         }
+        MealAlerts.reconcile(context)
     }
 
     fun test(context: Context, habit: Habit): Boolean =
@@ -133,7 +138,8 @@ internal object Reminders {
         val state = store.habitState(habit, now)
         if (!store.habitReady(habit, settings) || !hasPendingAlert(state, now)) return
         val zone = ZoneId.systemDefault()
-        if (snoozedUntil(store.reminderSnoozes(), now, zone) > now || store.sleepSessionUntil() > now) {
+        if (snoozedUntil(store.reminderSnoozes(), now, zone) > now || store.sleepSessionUntil() > now ||
+            store.mealPauseUntil(now) > 0 || store.waterWaitUntil(now) > 0) {
             // Schedule the wake boundary instead of recreating a dismissed Water notification
             // during a meal or overnight quiet hours.
             reconcile(context)
@@ -255,6 +261,7 @@ class ReminderReceiver : BroadcastReceiver() {
         when (intent.action) {
             Reminders.WATER_DISMISSED -> Reminders.restoreWaterReminder(context)
             Reminders.WATER_TEST_DISMISSED -> Reminders.restoreWaterTest(context, intent.getLongExtra(Reminders.TEST_EXPIRY, 0))
+            MealAlerts.TICK, MealAlerts.START, MealAlerts.SKIP, MealAlerts.FINISH, MealAlerts.NOT_YET -> MealAlerts.handle(context, intent)
             else -> {
                 if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) migrateLauncherAppearance(context)
                 Reminders.reconcile(context)

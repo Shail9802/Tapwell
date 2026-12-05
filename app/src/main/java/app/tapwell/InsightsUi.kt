@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -55,7 +56,6 @@ internal fun HabitInsightsSection(activity: MainActivity, now: Long) {
             Text("Log a habit for a couple of weeks and Tapwell will show when you usually do it, which days go best and how you’re pacing today.",
                 style = MaterialTheme.typography.bodyMedium)
         }
-        return
     }
     habits.forEach { habit ->
         val todaySummary = days[habit.id]?.get(today)
@@ -63,6 +63,127 @@ internal fun HabitInsightsSection(activity: MainActivity, now: Long) {
             habitInsights(days[habit.id].orEmpty(), today, nowMinute, todaySummary?.count ?: 0, todaySummary?.goalMinute != null)
         }
         HabitInsightsCard(activity, habit, insights)
+    }
+    RoutineCard(activity, now, days, revision)
+}
+
+/** A confirmed change waiting in a dialog. */
+private class PendingChange(val title: String, val body: String, val action: String, val run: () -> Unit)
+
+/** Sleep and meal-break suggestions for when reminders pause. Nothing changes until the user confirms. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun RoutineCard(activity: MainActivity, now: Long, days: HabitDays, revision: Long) {
+    val store = activity.store
+    val zone = ZoneId.systemDefault()
+    val today = localDay(now, zone)
+    val quiet = remember(revision) { store.quietHours() }
+    val sleep = remember(revision, today) { sleepPattern(SleepStore(activity).nights(), now, zone) }
+    val day = remember(revision, today) { dayPattern(days, today) }
+    val quietSuggestion = remember(quiet, sleep, day) { suggestQuietHours(quiet, sleep, day) }
+    val work = store.workDays()
+    val log = remember(revision) { store.mealLog() }
+    val dismissed = remember(revision) { store.mealDismissed() }
+    val busy = remember(revision) { store.busyPauses() }
+    var pending by remember { mutableStateOf<PendingChange?>(null) }
+    fun range(start: Int, end: Int) = "${clockText(activity, start)}–${clockText(activity, end)}"
+    fun typeDays(type: DayType) = if (type == DayType.WORK) work else ALL_DAYS and work.inv()
+    UiSection("Sleep and meal breaks") {
+        when {
+            sleep != null -> Insight("Sleep", "Over your last ${sleep.nights} logged nights you usually slept " +
+                "${range(sleep.bedtime, sleep.wake)}, about ${spanText(sleep.minutes)}.")
+            day != null -> Insight("Your day", "You usually log your first habit around ${clockText(activity, day.firstHour * 60)} " +
+                "and your last around ${clockText(activity, day.lastHour % 24 * 60)}.")
+            else -> Text("Log sleep in the Sleep tab, or keep logging habits, and Tapwell will suggest quiet hours that match when you sleep.",
+                style = MaterialTheme.typography.bodyMedium)
+        }
+        val current = if (quiet.enabled) "Quiet hours are ${range(quiet.startMinute, quiet.endMinute)}" else "Quiet hours are off"
+        quietSuggestion?.let { suggestion ->
+            val why = when (suggestion.reason) {
+                QuietReason.DIARY -> "$current. Matching them to your sleep pauses reminders while you sleep and brings them back when you wake."
+                QuietReason.STILL_ACTIVE -> "$current, but you’re usually still logging habits after they start, so reminders pause while you’re awake."
+                QuietReason.ACTIVE_EARLY -> "$current, but you’re usually up and logging habits before they end."
+            }
+            Insight("Quiet hours", why)
+            OutlinedButton(onClick = {
+                pending = PendingChange("Change quiet hours?",
+                    "Reminders will pause ${range(suggestion.startMinute, suggestion.endMinute)}. Due reminders wait until quiet hours end. " +
+                        "You can change this any time in Settings → Reminders → Quiet hours.", "Change") {
+                    store.saveQuietHours(QuietHours(true, suggestion.startMinute, suggestion.endMinute))
+                    activity.notice("Quiet hours ${range(suggestion.startMinute, suggestion.endMinute)}")
+                }
+            }) { Text("Use ${range(suggestion.startMinute, suggestion.endMinute)}") }
+        }
+        var anyMeal = false
+        for (meal in Meal.entries) for (type in DayType.entries) {
+            if (typeDays(type) == 0) continue
+            val window = store.mealSnooze(meal, type)
+            val name = meal.title.lowercase()
+            val when_ = "on ${type.label.lowercase()} (${daysText(typeDays(type))})"
+            val pattern = mealPattern(log, meal, type, work, today, zone)
+            if (pattern != null) {
+                // Logged meals are the best evidence: they say when you actually ate.
+                anyMeal = true
+                Insight("${meal.title} · ${type.label.lowercase()}",
+                    "From ${pattern.meals} logged ${if (meal == Meal.LUNCH) "lunches" else "dinners"} $when_, you usually eat ${range(pattern.startMinute, pattern.endMinute)}.")
+                mealWindowFromLog(pattern, window)?.let { (start, end) ->
+                    OutlinedButton(onClick = {
+                        pending = PendingChange("${if (window.enabled) "Change" else "Turn on"} $name break?",
+                            "On ${type.label.lowercase()}, reminders due ${range(start, end)} will wait until you finish $name. " +
+                                "You can still log a habit during a meal.", if (window.enabled) "Change" else "Turn on") {
+                            store.saveMealWindow(meal, type, true, start, end)
+                            activity.notice("${meal.title} break ${range(start, end)}")
+                        }
+                    }) { Text("Use ${range(start, end)} ${type.label.lowercase()}") }
+                }
+                continue
+            }
+            val suggestion = suggestMealBreak(meal, type, window, days, today, work, dismissed, busy) ?: continue
+            anyMeal = true
+            val (start, end) = suggestion.startMinute to suggestion.endMinute
+            val keys = suggestion.hours.map { dismissedKey(meal, type, it) }
+            Insight("${meal.title} break? · ${type.label.lowercase()}",
+                "${when_.replaceFirstChar { it.uppercase() }}, reminders due around ${range(suggestion.hours.first() * 60, (suggestion.hours.last() + 1) * 60)} " +
+                    "waited $LATE_MINUTES minutes or more ${percent(suggestion.lateShare)} of the time (${suggestion.reminders} reminders). " +
+                    "Tapwell can’t tell why. If that’s when you eat, a $name break holds them until you’re done.")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = {
+                    pending = PendingChange("${if (window.enabled) "Change" else "Turn on"} $name break?",
+                        "Reminders due ${range(start, end)} on ${type.label.lowercase()} will wait until the break ends. You can still log " +
+                            "a habit during a meal, and change this any time in Settings → Reminders → Meal breaks.",
+                        if (window.enabled) "Change" else "Turn on") {
+                        store.saveMealWindow(meal, type, true, start, end)
+                        activity.notice("${meal.title} break ${range(start, end)}")
+                    }
+                }) { Text("${if (window.enabled) "Use" else "Turn on"} ${range(start, end)}") }
+                TextButton(onClick = {
+                    store.dismissMealHours(keys)
+                    activity.notice("Got it. Tapwell won’t suggest a $name break then.")
+                }) { Text("Not a meal") }
+                TextButton(onClick = {
+                    pending = PendingChange("Pause reminders as a busy time?",
+                        "Reminders due ${range(start, end)} on ${type.label.lowercase()} will wait until it ends. Edit or remove it in " +
+                            "Settings → Reminders → Busy times.", "Add") {
+                        store.saveBusyPauses(store.busyPauses() + BusyPause(java.util.UUID.randomUUID().toString(), "Busy time", start, end, typeDays(type)))
+                        store.dismissMealHours(keys)
+                        activity.notice("Busy time ${range(start, end)} added")
+                    }
+                }) { Text("Pause as busy time") }
+            }
+        }
+        if (!anyMeal && quietSuggestion == null && (sleep != null || day != null)) {
+            Text("Your quiet hours and meal breaks already fit your routine.", style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    pending?.let { change ->
+        AlertDialog(
+            onDismissRequest = { pending = null },
+            title = { Text(change.title) },
+            text = { Text(change.body) },
+            confirmButton = { TextButton(onClick = { change.run(); Reminders.reconcile(activity); pending = null }) { Text(change.action) } },
+            dismissButton = { TextButton(onClick = { pending = null }) { Text("Cancel") } }
+        )
     }
 }
 
