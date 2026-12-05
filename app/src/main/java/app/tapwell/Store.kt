@@ -390,17 +390,25 @@ internal class Store private constructor(context: Context) {
             millilitres = if (current == Habit.WATER) settings.servingMl else null,
             source = source,
             tagLabel = tagLabel,
-            early = early
+            early = early,
+            dueAt = state.dueAt
         )
         val next = completeHabit(current, settings, state, now, manualTracking)
         val active = habits().filter { habitReady(it, habitSettings(it)) }.mapTo(HashSet()) { it.id }
+        val dayComplete = current != Habit.WATER || next.loggedMl >= settings.goalMl
         val progress = progress().recordCompletion(
             current.id, localDay(now, ZoneId.systemDefault()), logEntry.millilitres, withTag = tag != null,
-            dayComplete = current != Habit.WATER || next.loggedMl >= settings.goalMl, activeHabits = active, now = now
+            dayComplete = dayComplete, activeHabits = active, now = now
         )
+        val logs = habitLogs()
+        val today = localDay(now, ZoneId.systemDefault())
+        val previousToday = logs.filter { it.habitId == current.id && it.localDate() == today }.maxOfOrNull { it.time }
+        val known = habitDays()
+        val days = known.record(logEntry, previousToday, dayComplete && known[current.id]?.get(today)?.goalMinute == null, today)
         val edit = prefs.edit().putHabit(current, next).putActivity(current.id, counts, now)
-            .putString("habit_logs", encodeHabitLogs(retainHabitLogs(habitLogs() + logEntry, now)))
+            .putString("habit_logs", encodeHabitLogs(retainHabitLogs(logs + logEntry, now)))
             .putString(PROGRESS_KEY, encodeProgress(progress))
+            .putString(DAYS_KEY, encodeHabitDays(days))
         if (current == Habit.WATER) {
             val event = newWaterEvent(now, settings.servingMl, waterExportEnabled(), waterDestination())
             edit.putString("water_events", encodeWaterEvents(retainWaterEvents(waterEvents(), now) + event))
@@ -419,6 +427,16 @@ internal class Store private constructor(context: Context) {
         }
         val built = progressFromLogs(habitLogs(), habitSettings(Habit.WATER).goalMl, System.currentTimeMillis())
         prefs.edit().putString(PROGRESS_KEY, encodeProgress(built)).apply()
+        return built
+    }
+
+    /** A year of per-day habit summaries for Insights; started from the kept logs the first time it's read. */
+    fun habitDays(): HabitDays {
+        prefs.getString(DAYS_KEY, null)?.let { encoded ->
+            runCatching { decodeHabitDays(encoded) }.getOrNull()?.let { return it }
+        }
+        val built = habitDaysFromLogs(habitLogs(), habitSettings(Habit.WATER).goalMl, localDay(System.currentTimeMillis(), ZoneId.systemDefault()))
+        prefs.edit().putString(DAYS_KEY, encodeHabitDays(built)).apply()
         return built
     }
 
@@ -533,6 +551,7 @@ internal class Store private constructor(context: Context) {
 
     companion object {
         const val PROGRESS_KEY = "habit_progress"
+        const val DAYS_KEY = "habit_days"
         private var instance: Store? = null
         fun get(context: Context): Store = instance ?: Store(context.applicationContext).also { instance = it }
     }

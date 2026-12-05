@@ -12,7 +12,7 @@ import org.json.JSONObject
 internal enum class BackupPart(val title: String, val detail: String) {
     TAGS("Tags", "Paired NFC and QR tags and their names"),
     SETTINGS("Settings", "Focus apps, habits, reminders, quiet hours, meal times, work break, units and sleep preferences"),
-    HISTORY("History", "Habit logs, today’s progress, streaks and badges, water history, activity counts and the sleep diary")
+    HISTORY("History", "Habit logs, today’s progress, streaks and badges, a year of insights, water history, activity counts and the sleep diary")
 }
 
 internal enum class RestoreMode { MERGE, REPLACE }
@@ -39,7 +39,7 @@ internal const val SLEEP_PREFIX = "sleep:"
 private const val UUID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 private const val HABIT = "(?:WATER|STAND|$UUID)"
 private val tagKey = Regex("tag_(?:FOCUS|WATER|STAND)(?:_list)?|${UUID}_tag(?:_list)?")
-private val historyKey = Regex("habit_logs|habit_progress|water_events|activity_\\d{4}-\\d{2}-\\d{2}|${HABIT}_(?:day|logged|due)|sleep:nights")
+private val historyKey = Regex("habit_logs|habit_progress|habit_days|water_events|activity_\\d{4}-\\d{2}-\\d{2}|${HABIT}_(?:day|logged|due)|sleep:nights")
 private val settingKey = Regex(
     "locks|unlock_minutes|wallpaper_colors|reminder_chime|custom_habits|" +
         "work_(?:enabled|days|start|end|minutes|radius|latitude|longitude)|quiet_hours_(?:enabled|start|end)|" +
@@ -129,6 +129,7 @@ private fun validate(key: String, value: Any) {
         tagKey.matches(key) -> require(value is String && value.length in 1..256)
         key.startsWith("units_") || key == "clock_format" -> require(value is String && value.length <= 40)
         key == "habit_logs" -> require(value is String && runCatching { JSONArray(value) }.isSuccess)
+        key == "habit_days" -> require(value is String && runCatching { decodeHabitDays(value) }.isSuccess) { "Invalid insights record" }
         key == "habit_progress" -> require(value is String && runCatching { decodeProgress(value) }.isSuccess) { "Invalid streak record" }
         key == "water_events" -> require(value is String && runCatching { decodeWaterEvents(value) }.isSuccess)
         key.startsWith("activity_") -> require(value is String && runCatching { JSONObject(value) }.isSuccess)
@@ -364,6 +365,20 @@ internal fun planRestore(
             val added = kept.count { entry -> local.none { it.id == entry.id } }
             if (kept.toSet() != local.toSet()) set("habit_logs", encodeHabitLogs(kept))
             if (added > 0) summary += "Added $added habit log ${if (added == 1) "entry" else "entries"}"
+        }
+        // Insights summaries: for a day both copies have, the one with more logs wins.
+        (backup["habit_days"] as? String)?.let { encoded ->
+            val incoming = decodeHabitDays(encoded)
+            val saved = (phone["habit_days"] as? String)?.let { runCatching { decodeHabitDays(it) }.getOrNull() }
+            val local = saved ?: habitDaysFromLogs(decodeHabitLogs(phone["habit_logs"] as? String ?: "[]"),
+                phone["WATER_goal"] as? Int ?: 1000, Instant.ofEpochMilli(now).atZone(zone).toLocalDate(), zone)
+            val target = if (merge) mergeHabitDays(local, incoming) else incoming
+            val before = saved?.let(::encodeHabitDays)
+            if (encodeHabitDays(target) != before) {
+                set("habit_days", encodeHabitDays(target))
+                val added = target.values.sumOf { it.size } - local.values.sumOf { it.size }
+                if (added > 0) summary += "Added $added ${if (added == 1) "day" else "days"} of insights history"
+            }
         }
         // Streaks and badges: totals and bests take the larger value, badges are kept, the later streak wins.
         (backup["habit_progress"] as? String)?.let { encoded ->

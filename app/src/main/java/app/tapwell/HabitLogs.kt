@@ -27,12 +27,15 @@ internal data class HabitLogEntry(
     val millilitres: Int? = null,
     val source: HabitLogSource = HabitLogSource.APP,
     val tagLabel: String? = null,
-    val early: Boolean = false
+    val early: Boolean = false,
+    /** When the habit was due at the time of this log; null for entries before 3.5.0 and logs with nothing due. */
+    val dueAt: Long? = null
 ) {
     init {
         require(id.isNotBlank() && habitId.isNotBlank() && habitTitle.isNotBlank() && time > 0)
         require(offsetSeconds in -64_800..64_800)
         require(millilitres == null || millilitres > 0)
+        require(dueAt == null || dueAt > 0)
     }
 
     fun localDate(fallbackZone: ZoneId = ZoneId.systemDefault()): LocalDate {
@@ -48,6 +51,7 @@ internal fun newHabitLogEntry(
     source: HabitLogSource = HabitLogSource.APP,
     tagLabel: String? = null,
     early: Boolean = false,
+    dueAt: Long? = null,
     zone: ZoneId = ZoneId.systemDefault()
 ): HabitLogEntry = HabitLogEntry(
     id = UUID.randomUUID().toString(),
@@ -58,7 +62,8 @@ internal fun newHabitLogEntry(
     millilitres = millilitres,
     source = source,
     tagLabel = tagLabel?.trim()?.takeIf { it.isNotEmpty() },
-    early = early
+    early = early,
+    dueAt = dueAt?.takeIf { it > 0 }
 )
 
 internal fun encodeHabitLogs(entries: List<HabitLogEntry>): String = JSONArray().apply {
@@ -73,6 +78,7 @@ internal fun encodeHabitLogs(entries: List<HabitLogEntry>): String = JSONArray()
             put("source", entry.source.name)
             if (entry.tagLabel != null) put("tagLabel", entry.tagLabel)
             put("early", entry.early)
+            if (entry.dueAt != null) put("due", entry.dueAt)
         })
     }
 }.toString()
@@ -94,7 +100,8 @@ internal fun decodeHabitLogs(encoded: String): List<HabitLogEntry> {
                     millilitres = if (value.has("ml") && !value.isNull("ml")) value.getInt("ml") else null,
                     source = source,
                     tagLabel = value.optString("tagLabel").takeIf { it.isNotBlank() },
-                    early = value.optBoolean("early", false)
+                    early = value.optBoolean("early", false),
+                    dueAt = if (value.has("due")) value.getLong("due").takeIf { it > 0 } else null
                 )
             }.getOrNull()
             if (parsed != null) add(parsed)

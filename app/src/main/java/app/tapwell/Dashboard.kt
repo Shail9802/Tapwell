@@ -362,6 +362,7 @@ private fun ActivityPage(activity: MainActivity, now: Long) {
             )
         }
     }
+    HabitInsightsSection(activity, now)
     Text("Habits", style = MaterialTheme.typography.titleLarge)
     ActivityChart(
         title = "Habit activity",
@@ -825,7 +826,7 @@ private fun HabitLogEntryRow(context: Context, entry: HabitLogEntry) {
             style = MaterialTheme.typography.bodyLarge
         )
         Text(
-            formatHabitLogSource(entry),
+            formatHabitLogSource(context, entry),
             style = MaterialTheme.typography.bodyMedium,
             color = LocalContentColor.current.copy(alpha = .72f)
         )
@@ -861,7 +862,9 @@ private fun formatHabitLogTime(context: Context, entry: HabitLogEntry): String {
     return Instant.ofEpochMilli(entry.time).atZone(zone).format(DateTimeFormatter.ofPattern(clock))
 }
 
-private fun formatHabitLogSource(entry: HabitLogEntry): String {
+private fun formatHabitLogSource(context: Context, entry: HabitLogEntry): String {
     val source = if (entry.tagLabel != null) "${entry.source.label} (${entry.tagLabel})" else entry.source.label
-    return if (entry.early) "$source · Early" else source
+    val due = entry.dueAt ?: return if (entry.early) "$source · Early" else source
+    // How early or late this log was against the time the habit was due.
+    return "$source · ${dueOffsetText(dueOffsetMinutes(entry.time, due))} (due ${formatHabitLogTime(context, entry.copy(time = due))})"
 }

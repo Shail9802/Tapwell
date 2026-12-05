@@ -61,7 +61,7 @@ internal fun BackupDialog(activity: MainActivity, dismiss: () -> Unit) {
         text = {
             Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Backups include your tags, settings, habit logs, today’s progress, streaks and badges, water history, activity counts and sleep diary. Nothing is backed up or restored unless you tap a button here.")
+                Text("Backups include your tags, settings, habit logs, today’s progress, streaks and badges, insights, water history, activity counts and sleep diary. Nothing is backed up or restored unless you tap a button here.")
                 Text("Google Drive", style = MaterialTheme.typography.titleSmall)
                 if (user == null) {
                     Text("Sign in to keep private backups in your Google Drive’s hidden Tapwell folder. You can still use backup files without an account.",
