@@ -93,7 +93,8 @@ internal class Store private constructor(context: Context) {
     fun busyPauses(): List<BusyPause> = runCatching { decodeBusyPauses(prefs.getString("busy_pauses", "[]")!!) }.getOrDefault(emptyList())
 
     fun saveBusyPauses(pauses: List<BusyPause>) {
-        prefs.edit().putString("busy_pauses", encodeBusyPauses(pauses.take(20))).apply()
+        val today = localDay(System.currentTimeMillis(), ZoneId.systemDefault())
+        prefs.edit().putString("busy_pauses", encodeBusyPauses(busyToday(pauses, today).take(20))).apply()
     }
 
     fun mealDismissed(): Set<String> = prefs.getStringSet("meal_dismissed", emptySet()).orEmpty()
@@ -184,7 +185,7 @@ internal class Store private constructor(context: Context) {
                 mealSnooze(meal, DayType.OFF).copy(days = ALL_DAYS and work.inv(), except = except)
             )
         }
-        return meals + busyPauses().map { it.snooze() } + quietHours().let { ReminderSnooze(it.enabled, it.startMinute, it.endMinute) }
+        return meals + busyToday(busyPauses(), today).map { it.snooze() } + quietHours().let { ReminderSnooze(it.enabled, it.startMinute, it.endMinute) }
     }
 
     fun sleepSessionUntil(): Long = SleepStore(application).quietUntil()
@@ -212,6 +213,9 @@ internal class Store private constructor(context: Context) {
         tagEntries(slot).map { PairedTag(it.key, it.value) }.sortedBy { it.label.lowercase() }
 
     fun hasTags(slot: TagSlot): Boolean = tagEntries(slot).isNotEmpty()
+
+    /** Whether this task has a QR code (Tapwell code) paired, so offering a QR scan makes sense. */
+    fun hasQrTag(slot: TagSlot): Boolean = tagEntries(slot).keys.any { it.startsWith(TAGFOLD_PREFIX) }
 
     fun matches(slot: TagSlot, tag: ScannedTag): Boolean = tag.matches(tagEntries(slot).keys)
 
@@ -519,8 +523,18 @@ internal class Store private constructor(context: Context) {
             edit.putString("water_events", encodeWaterEvents(retainWaterEvents(waterEvents(), now) + event))
         }
         edit.apply()
+        if (current == Habit.WATER) endSleepOnFirstWater(now)
         if (current == Habit.WATER && waterExportEnabled()) WaterHealth.schedule(application)
         return true
+    }
+
+    /** The first Water log after a bedtime's quiet time ends the night, with that log's time as the wake-up time. */
+    private fun endSleepOnFirstWater(now: Long) {
+        val sleep = SleepStore(application)
+        val start = sleep.start()
+        if (waterLogEndsSleep(start, sleep.quietUntil(), quietUntil(quietHours(), now, ZoneId.systemDefault()), now)) {
+            sleep.finish(start, now, rested = 0)
+        }
     }
 
     fun habitLogs(): List<HabitLogEntry> = decodeHabitLogs(prefs.getString("habit_logs", "[]")!!)

@@ -76,18 +76,36 @@ class MealsTest {
         assertEquals(1, retainMeals(log + meal(friday.minusDays(500), 780, 800), at(friday, 1300)).count { it.meal == Meal.LUNCH })
     }
 
-    @Test fun busyTimesRoundTripAndValidate() {
-        val pause = BusyPause("id-1", "Standup", 600, 630, monFri)
+    @Test fun busyTimesLastOneDayAndPauseOnlyThatDay() {
+        val pause = BusyPause("id-1", "Standup", 600, 630, friday)
         assertEquals(listOf(pause), decodeBusyPauses(encodeBusyPauses(listOf(pause))))
-        assertTrue(runCatching { BusyPause("id", "x", 600, 600, monFri) }.isFailure)
-        assertTrue(runCatching { BusyPause("id", "x", 600, 630, 0) }.isFailure)
-        assertEquals(ReminderSnooze(true, 600, 630, monFri), pause.snooze())
+        assertTrue(runCatching { BusyPause("id", "x", 600, 600, friday) }.isFailure)
+        assertTrue(runCatching { BusyPause("id", "x", 630, 600, friday) }.isFailure)
+        // Weekly busy times saved by 3.6.0 have no date and are dropped.
+        assertTrue(decodeBusyPauses("""[{"id":"old","name":"Class","start":600,"end":660,"days":31,"enabled":true}]""").isEmpty())
+        // Each day starts empty: only today's entries count, in time order.
+        val later = BusyPause("id-2", "Review", 900, 960, friday)
+        assertEquals(listOf(pause, later), busyToday(listOf(later, BusyPause("id-0", "Old", 600, 630, friday.minusDays(1)), pause), friday))
+        assertTrue(busyToday(listOf(pause, later), saturday).isEmpty())
+        // Reminders wait inside the time on its day, and not at the same time the next day.
+        assertEquals(at(friday, 630), snoozedUntil(listOf(pause.snooze()), at(friday, 610), zone))
+        assertEquals(0L, snoozedUntil(listOf(pause.snooze()), at(saturday, 610), zone))
+        assertEquals(0L, snoozedUntil(listOf(pause.snooze()), at(friday, 630), zone))
+    }
+
+    @Test fun mealButtonFollowsTheTimeOfDay() {
+        assertNull(mealNow(2 * 60))
+        assertNull(mealNow(9 * 60 + 59))
+        assertEquals(Meal.LUNCH, mealNow(10 * 60))
+        assertEquals(Meal.LUNCH, mealNow(15 * 60 + 59))
+        assertEquals(Meal.DINNER, mealNow(16 * 60))
+        assertEquals(Meal.DINNER, mealNow(23 * 60 + 30))
     }
 
     private fun reminders(day: LocalDate, late: Int?) = DaySummary(
         dueHours = List(24) { if (it == 9 || it == 13) 1 else 0 }, lateHours = List(24) { if (it == late) 1 else 0 })
 
-    @Test fun delaySuggestionsSplitByDayTypeAndRespectNotAMealAndBusyTimes() {
+    @Test fun delaySuggestionsSplitByDayTypeAndRespectNotAMeal() {
         // Workdays: the 1 PM reminder waits. Days off: nothing waits.
         val days = (1L..28L).map { saturday.minusDays(it) }.associateWith { reminders(it, if (dayType(it, monFri) == DayType.WORK) 13 else null) }
         val all = mapOf("WATER" to days)
@@ -96,13 +114,8 @@ class MealsTest {
         assertEquals(listOf(13), work.hours)
         assertEquals(DayType.WORK, work.type)
         assertNull(suggestMealBreak(Meal.LUNCH, DayType.OFF, lunch, all, saturday, monFri))
-        // "Not a meal" and an overlapping busy time both stop it.
+        // "Not a meal" stops it.
         assertNull(suggestMealBreak(Meal.LUNCH, DayType.WORK, lunch, all, saturday, monFri, setOf(dismissedKey(Meal.LUNCH, DayType.WORK, 13))))
-        assertNull(suggestMealBreak(Meal.LUNCH, DayType.WORK, lunch, all, saturday, monFri,
-            busy = listOf(BusyPause("b", "Standup", 13 * 60, 13 * 60 + 30, monFri))))
-        // A busy time on days off only doesn't hide a workday pattern.
-        assertFalse(suggestMealBreak(Meal.LUNCH, DayType.WORK, lunch, all, saturday, monFri,
-            busy = listOf(BusyPause("b", "Gym", 13 * 60, 14 * 60, ALL_DAYS and monFri.inv()))) == null)
     }
 
     @Test fun backupsCarryMealsAndTheirSettings() {
@@ -115,7 +128,7 @@ class MealsTest {
             assertEquals(key, BackupPart.SETTINGS, backupPart(key))
         }
         val file = BackupFile(1L, "Test", "3.6.0", mapOf("meal_water_wait" to 30, "snooze_LUNCH_off_start" to 855,
-            "busy_pauses" to encodeBusyPauses(listOf(BusyPause("b", "Standup", 600, 630, monFri))), "meal_log" to log))
+            "busy_pauses" to encodeBusyPauses(listOf(BusyPause("b", "Standup", 600, 630, friday))), "meal_log" to log))
         assertEquals(file.values, decodeBackup(encodeBackup(file)).values)
         val bad = BackupFile(1L, "Test", "3.6.0", mapOf("meal_water_wait" to 500))
         assertTrue(runCatching { decodeBackup(encodeBackup(bad)) }.isFailure)

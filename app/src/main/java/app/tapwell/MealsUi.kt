@@ -1,5 +1,9 @@
 package app.tapwell
 
+import androidx.compose.foundation.layout.padding
+
+import androidx.compose.foundation.layout.heightIn
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -34,8 +38,12 @@ import java.util.UUID
 
 private fun minuteAt(time: Long, zone: ZoneId) = Instant.ofEpochMilli(time).atZone(zone).let { it.hour * 60 + it.minute }
 
-/** The meal that fits the time of day: lunch until 4 PM, then dinner. */
-private fun mealNow(minute: Int) = if (minute < 16 * 60) Meal.LUNCH else Meal.DINNER
+/** The meal that fits the time of day: lunch from 10 AM, dinner from 4 PM, and neither overnight or early morning. */
+internal fun mealNow(minute: Int): Meal? = when {
+    minute < 10 * 60 -> null
+    minute < 16 * 60 -> Meal.LUNCH
+    else -> Meal.DINNER
+}
 
 /** Habits → Meals: start and finish a meal so reminders wait while you eat. */
 @Composable
@@ -77,20 +85,22 @@ internal fun MealCard(activity: MainActivity, now: Long) {
             }
         } else {
             Text(
-                if (eaten.isEmpty()) "Log when you start and finish eating. Reminders wait while you eat, and your meal breaks learn your real meal times."
-                else "Today: " + eaten.joinToString(" · ") { "${it.meal.title} ${clock(it.start)}–${clock(it.end)}" },
+                when {
+                    eaten.isEmpty() -> "Log when you start and finish eating. Reminders wait while you eat, and your meal breaks learn your real meal times."
+                    eaten.map { it.meal }.toSet().size == Meal.entries.size -> "Lunch and dinner logged for today: " +
+                        eaten.joinToString(" · ") { "${it.meal.title} ${clock(it.start)}–${clock(it.end)}" }
+                    else -> "Today: " + eaten.joinToString(" · ") { "${it.meal.title} ${clock(it.start)}–${clock(it.end)}" }
+                },
                 style = MaterialTheme.typography.bodyMedium
             )
             if (waterWait > 0) Text("Water reminders resume at ${clock(waterWait)}, ${store.mealWaterWait()} minutes after your meal. You can still log water before then.",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            val suggested = mealNow(minuteAt(now, zone))
-            fun start(meal: Meal) {
-                store.startMeal(meal, System.currentTimeMillis())
+            // Only the meal that fits the time of day, and only once a day.
+            val next = mealNow(minuteAt(now, zone))?.takeIf { meal -> eaten.none { it.meal == meal } }
+            if (next != null) ExpressiveAction(onClick = {
+                store.startMeal(next, System.currentTimeMillis())
                 Reminders.reconcile(activity)
-            }
-            ExpressiveAction(onClick = { start(suggested) }, modifier = Modifier.fillMaxWidth()) { Text("Start ${suggested.title.lowercase()}") }
-            val other = Meal.entries.first { it != suggested }
-            ActionRow("Start ${other.title.lowercase()} instead") { start(other) }
+            }, modifier = Modifier.fillMaxWidth()) { Text("Start ${next.title.lowercase()}") }
         }
     }
 }
@@ -191,36 +201,73 @@ internal fun MealBreaksDialog(activity: MainActivity, dismiss: () -> Unit) {
     }
 }
 
-/** Settings → Reminders → Busy times: named pauses for regular non-meal busy periods. */
+/**
+ * Habits → Busy today. A reminder setting, not a habit: an outlined panel with a settings mark, a short summary and a
+ * chevron, so it reads as something to adjust rather than something to log. It asks each day for that day's
+ * meetings or classes, and the list starts empty every day.
+ */
+@Composable
+internal fun BusyTodayCard(activity: MainActivity, now: Long) {
+    val store = activity.store
+    val revision by store.revision.collectAsState()
+    val zone = ZoneId.systemDefault()
+    val today = localDay(now, zone)
+    val busy = remember(revision, today) { busyToday(store.busyPauses(), today) }
+    var open by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    val minute = minuteAt(now, zone)
+    val summary = if (busy.isEmpty()) "Any meetings or classes today? Add them so reminders wait." else busy.joinToString(" · ") { pause ->
+        val mark = if (minute in pause.startMinute until pause.endMinute) " (now)" else ""
+        "${pause.name} ${clockText(activity, pause.startMinute)}–${clockText(activity, pause.endMinute)}$mark"
+    }
+    androidx.compose.material3.Surface(
+        onClick = { open = true },
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+        color = androidx.compose.ui.graphics.Color.Transparent,
+        border = androidx.compose.foundation.BorderStroke(1.dp, colors.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(Modifier.heightIn(min = 72.dp).padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            TapIcon(Symbol.SETTINGS, tint = colors.onSurfaceVariant)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Reminder setting · all habits", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                Text("Busy today", style = MaterialTheme.typography.titleMedium)
+                Text(summary, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+            }
+            TapIcon(Symbol.CHEVRON, tint = colors.onSurfaceVariant)
+        }
+    }
+    if (open) BusyTimesDialog(activity, dismiss = { open = false })
+}
+
+/** Today's busy times. Each day starts with none; add as many as the day has, including once it's under way. */
 @Composable
 internal fun BusyTimesDialog(activity: MainActivity, dismiss: () -> Unit) {
     val store = activity.store
-    var pauses by remember { mutableStateOf(store.busyPauses()) }
+    val now = System.currentTimeMillis()
+    val today = localDay(now, ZoneId.systemDefault())
+    var pauses by remember { mutableStateOf(busyToday(store.busyPauses(), today)) }
     var editing by remember { mutableStateOf<BusyPause?>(null) }
-    val context = LocalContext.current
     AlertDialog(
         onDismissRequest = dismiss,
-        title = { Text("Busy times") },
+        title = { Text("Busy today") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Reminders wait during regular busy times, such as a daily meeting or class, and come back once when they end.")
-                if (pauses.isEmpty()) Text("No busy times yet. Add one for a regular meeting, class or commute.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                pauses.forEach { pause ->
-                    HorizontalDivider()
-                    SwitchRow(pause.name, pause.enabled,
-                        detail = "${clockText(context, pause.startMinute)}–${clockText(context, pause.endMinute)} · ${daysText(pause.days)}") { on ->
-                        pauses = pauses.map { if (it.id == pause.id) it.copy(enabled = on) else it }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { editing = pause }) { Text("Edit") }
-                        TextButton(onClick = { pauses = pauses.filterNot { it.id == pause.id } }) {
-                            Text("Remove", color = MaterialTheme.colorScheme.error)
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Reminders wait during each busy time and come back once it ends. Tomorrow starts with none.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (pauses.isNotEmpty()) ActionList {
+                    pauses.forEach { pause ->
+                        ActionRow(pause.name, "${clockText(activity, pause.startMinute)}–${clockText(activity, pause.endMinute)} · tap to change") {
+                            editing = pause
                         }
                     }
                 }
                 if (pauses.size < 20) OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
-                    editing = BusyPause(UUID.randomUUID().toString(), "Busy time", 10 * 60, 11 * 60, store.workDays())
-                }) { Text("Add busy time") }
+                    // Starts at the current quarter hour, so a meeting that's under way or about to begin takes one tap.
+                    val start = (minuteAt(now, ZoneId.systemDefault()) / 15 * 15).coerceAtMost(1438)
+                    editing = BusyPause(UUID.randomUUID().toString(), "Meeting", start, (start + 60).coerceAtMost(1439), today)
+                }) { Text(if (pauses.isEmpty()) "Add busy time" else "Add another") }
             }
         },
         confirmButton = {
@@ -229,36 +276,36 @@ internal fun BusyTimesDialog(activity: MainActivity, dismiss: () -> Unit) {
         dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } }
     )
     editing?.let { pause ->
-        BusyTimeEditor(pause, isNew = pauses.none { it.id == pause.id }, dismiss = { editing = null }) { saved ->
-            pauses = if (pauses.any { it.id == saved.id }) pauses.map { if (it.id == saved.id) saved else it } else pauses + saved
+        val isNew = pauses.none { it.id == pause.id }
+        BusyTimeEditor(pause, isNew, dismiss = { editing = null },
+            remove = { pauses = pauses.filterNot { it.id == pause.id }; editing = null }) { saved ->
+            pauses = (if (isNew) pauses + saved else pauses.map { if (it.id == saved.id) saved else it }).sortedBy { it.startMinute }
             editing = null
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BusyTimeEditor(initial: BusyPause, isNew: Boolean, dismiss: () -> Unit, save: (BusyPause) -> Unit) {
+private fun BusyTimeEditor(initial: BusyPause, isNew: Boolean, dismiss: () -> Unit, remove: () -> Unit, save: (BusyPause) -> Unit) {
     var name by remember { mutableStateOf(initial.name) }
     var start by remember { mutableStateOf(initial.startMinute) }
     var end by remember { mutableStateOf(initial.endMinute) }
-    var days by remember { mutableStateOf(initial.days) }
     var picking by remember { mutableStateOf<Boolean?>(null) }
     val context = LocalContext.current
-    val valid = name.isNotBlank() && name.length <= 40 && start != end && days != 0
+    val valid = name.isNotBlank() && end > start
     AlertDialog(
         onDismissRequest = dismiss,
-        title = { Text(if (isNew) "New busy time" else "Edit busy time") },
+        title = { Text(if (isNew) "New busy time" else "Change busy time") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(name, { if (it.length <= 40) name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(name, { if (it.length <= 40) name = it }, label = { Text("What is it?") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth())
                 TimeRangeFields(clockText(context, start), clockText(context, end), onStart = { picking = true }, onEnd = { picking = false })
-                DayChips(days) { days = it }
-                if (start == end) Text("Choose different start and end times.", color = MaterialTheme.colorScheme.error)
-                if (days == 0) Text("Choose at least one day.", color = MaterialTheme.colorScheme.error)
+                if (end <= start) Text("End time must be after start time, today.", color = MaterialTheme.colorScheme.error)
+                if (!isNew) ActionRow("Remove", "Reminders won’t wait for it", destructive = true, onClick = remove)
             }
         },
-        confirmButton = { TextButton(enabled = valid, onClick = { save(initial.copy(name = name.trim(), startMinute = start, endMinute = end, days = days)) }) { Text("Done") } },
+        confirmButton = { TextButton(enabled = valid, onClick = { save(initial.copy(name = name.trim(), startMinute = start, endMinute = end)) }) { Text("Done") } },
         dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } }
     )
     picking?.let { isStart ->

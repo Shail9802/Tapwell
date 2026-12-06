@@ -121,27 +121,35 @@ internal fun decodeActiveMeal(encoded: String): ActiveMeal? = runCatching {
     ActiveMeal(Meal.valueOf(json.getString("meal")), json.getLong("start"), json.getLong("askAt"), json.optLong("askedAt"))
 }.getOrNull()
 
-/** A named pause for regular busy times that aren't meals, such as a daily meeting. */
-internal data class BusyPause(val id: String, val name: String, val startMinute: Int, val endMinute: Int, val days: Int, val enabled: Boolean = true) {
+/**
+ * A busy time for one day only, such as today's meeting. Meetings move from day to day, so busy times aren't
+ * repeated: each day starts with none, and the ones added for it are cleared when the day ends.
+ */
+internal data class BusyPause(val id: String, val name: String, val startMinute: Int, val endMinute: Int, val date: LocalDate) {
     init {
-        require(id.length in 1..64 && name.length in 1..40 && startMinute in 0..1439 && endMinute in 0..1439)
-        require(startMinute != endMinute && days in 1..ALL_DAYS)
+        require(id.length in 1..64 && name.length in 1..40 && startMinute in 0..1438 && endMinute in 1..1439)
+        require(endMinute > startMinute)
     }
-    fun snooze() = ReminderSnooze(enabled, startMinute, endMinute, days)
+    /** Pauses reminders on [date] only. */
+    fun snooze() = ReminderSnooze(true, startMinute, endMinute, only = date)
 }
+
+/** Busy times for [today]; earlier days' entries and those saved by versions that repeated them weekly are dropped. */
+internal fun busyToday(pauses: List<BusyPause>, today: LocalDate) = pauses.filter { it.date == today }.sortedBy { it.startMinute }
 
 internal fun encodeBusyPauses(pauses: List<BusyPause>): String = JSONArray().apply {
     pauses.forEach { put(JSONObject().put("id", it.id).put("name", it.name).put("start", it.startMinute).put("end", it.endMinute)
-        .put("days", it.days).put("enabled", it.enabled)) }
+        .put("date", it.date.toString())) }
 }.toString()
 
 internal fun decodeBusyPauses(encoded: String): List<BusyPause> {
     val array = JSONArray(encoded)
     require(array.length() <= 20)
-    return (0 until array.length()).map { i ->
+    return (0 until array.length()).mapNotNull { i ->
         val row = array.getJSONObject(i)
-        BusyPause(row.getString("id"), row.getString("name"), row.getInt("start"), row.getInt("end"), row.getInt("days"),
-            row.optBoolean("enabled", true))
+        // Weekly busy times from 3.6.0 have no date; they no longer apply.
+        val date = row.optString("date").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+        BusyPause(row.getString("id"), row.getString("name"), row.getInt("start"), row.getInt("end"), LocalDate.parse(date))
     }
 }
 

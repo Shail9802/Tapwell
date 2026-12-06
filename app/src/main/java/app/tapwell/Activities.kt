@@ -440,7 +440,8 @@ internal abstract class TapActivity : ComponentActivity() {
         if (active.inlinePrompt) return
         val revision = permissionRevision
         val ready = androidx.compose.runtime.remember(revision, active) { nfcReady() }
-        val qr = active.onRawTag == null
+        // QR scanning is offered when pairing a new tag, or when this task already has a QR code tag paired.
+        val qr = active.onRawTag == null && (active.label != null || store.hasQrTag(active.slot))
         AlertDialog(
             onDismissRequest = ::cancelScan,
             icon = {
@@ -658,11 +659,16 @@ internal class MainActivity : TapActivity() {
     /** A destination the Dashboard should switch to, set by a widget handoff. */
     var requestedTab by mutableStateOf<String?>(null)
 
+    /** A habit to bring into view on the Habits tab, set by a widget handoff. */
+    var requestedHabit by mutableStateOf<String?>(null)
+
     override fun onResume() {
         super.onResume()
         WidgetHandoff.take()?.let(store::habit)?.let { habit ->
             requestedTab = "HABITS"
-            widgetLog(habit)
+            // NFC habits: open the habit and let the tag do the logging, since a paired tag now logs straight
+            // from the Habits screen. Manual habits still confirm, so a tap on the tile can't log by accident.
+            if (!store.habitSettings(habit).needsNfc) widgetLog(habit) else requestedHabit = habit.id
         }
         lifecycleScope.launch { waterHealth.refreshStatus() }
         if (store.waterExportEnabled()) WaterHealth.schedule(this)

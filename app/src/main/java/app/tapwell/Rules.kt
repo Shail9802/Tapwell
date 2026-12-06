@@ -168,7 +168,9 @@ internal fun Int.hasDay(date: java.time.LocalDate): Boolean = this and (1 shl (d
  */
 internal data class ReminderSnooze(
     val enabled: Boolean, val startMinute: Int, val endMinute: Int,
-    val days: Int = ALL_DAYS, val except: java.time.LocalDate? = null
+    val days: Int = ALL_DAYS, val except: java.time.LocalDate? = null,
+    /** When set, the window applies on this date only (a one-day busy time). */
+    val only: java.time.LocalDate? = null
 )
 
 internal typealias MealSnooze = ReminderSnooze
@@ -183,7 +185,7 @@ internal fun snoozedUntil(windows: List<ReminderSnooze>, at: Long, zone: ZoneId)
     val date = Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
     return windows.filter { it.enabled && it.startMinute != it.endMinute }.mapNotNull { window ->
         val startDays = if (window.endMinute < window.startMinute) listOf(date.minusDays(1), date) else listOf(date)
-        startDays.filter { window.days.hasDay(it) && it != window.except }.mapNotNull { startDay ->
+        startDays.filter { window.days.hasDay(it) && it != window.except && (window.only == null || it == window.only) }.mapNotNull { startDay ->
             val start = startDay.atStartOfDay().plusMinutes(window.startMinute.toLong()).atZone(zone).toInstant().toEpochMilli()
             val endDay = if (window.endMinute < window.startMinute) startDay.plusDays(1) else startDay
             val end = endDay.atStartOfDay().plusMinutes(window.endMinute.toLong()).atZone(zone).toInstant().toEpochMilli()

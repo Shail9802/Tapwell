@@ -111,13 +111,12 @@ private fun Meal.searchHours(): IntRange = when (this) { Meal.LUNCH -> 11..14; M
  * A possible meal break where reminders regularly wait, on one kind of day (workdays or days off). An hour
  * qualifies when at least [MEAL_MIN_REMINDERS] reminders were due in it over the last 60 days, at least half waited
  * [LATE_MINUTES] minutes or more, and that's at least twice the usual rate. Tapwell can't tell that you were eating,
- * only that reminders waited, so hours the user marked "Not a meal" ([dismissed]) or covered by a busy time are
- * skipped. The break covers the worst hour and a qualifying neighbour, and grows an existing break rather than
+ * only that reminders waited, so hours the user marked "Not a meal" ([dismissed]) are skipped. The break covers the worst hour and a qualifying neighbour, and grows an existing break rather than
  * moving it, up to three hours.
  */
 internal fun suggestMealBreak(
     meal: Meal, type: DayType, current: MealSnooze, days: HabitDays, today: LocalDate, workDays: Int = 31,
-    dismissed: Set<String> = emptySet(), busy: List<BusyPause> = emptyList()
+    dismissed: Set<String> = emptySet()
 ): MealSuggestion? {
     val from = today.minusDays(MEAL_WINDOW_DAYS)
     val due = IntArray(24)
@@ -126,15 +125,10 @@ internal fun suggestMealBreak(
         if (day.isBefore(from) || !day.isBefore(today) || dayType(day, workDays) != type) continue
         for (h in 0 until 24) { due[h] += summary.dueHours[h]; late[h] += summary.lateHours[h] }
     }
-    val typeDays = if (type == DayType.WORK) workDays else ALL_DAYS and workDays.inv()
-    fun busyAt(h: Int) = busy.any { pause ->
-        pause.enabled && pause.days and typeDays != 0 && pause.endMinute > pause.startMinute &&
-            h * 60 < pause.endMinute && (h + 1) * 60 > pause.startMinute
-    }
     val overall = if (due.sum() == 0) return null else late.sum().toFloat() / due.sum()
     fun rate(h: Int) = if (due[h] == 0) 0f else late[h].toFloat() / due[h]
     fun qualifies(h: Int) = h in meal.searchHours() && due[h] >= MEAL_MIN_REMINDERS && rate(h) >= .5f && rate(h) >= 2 * overall &&
-        dismissedKey(meal, type, h) !in dismissed && !busyAt(h)
+        dismissedKey(meal, type, h) !in dismissed
     val worst = meal.searchHours().filter(::qualifies).maxByOrNull(::rate) ?: return null
     val neighbour = listOf(worst - 1, worst + 1).filter(::qualifies).maxByOrNull(::rate)
     val hours = listOfNotNull(worst, neighbour).sorted()

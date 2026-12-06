@@ -93,7 +93,6 @@ private fun RoutineCard(activity: MainActivity, now: Long, days: HabitDays, revi
     val work = store.workDays()
     val log = remember(revision) { store.mealLog() }
     val dismissed = remember(revision) { store.mealDismissed() }
-    val busy = remember(revision) { store.busyPauses() }
     var pending by remember { mutableStateOf<PendingChange?>(null) }
     fun range(start: Int, end: Int) = "${clockText(activity, start)}–${clockText(activity, end)}"
     fun typeDays(type: DayType) = if (type == DayType.WORK) work else ALL_DAYS and work.inv()
@@ -152,7 +151,7 @@ private fun RoutineCard(activity: MainActivity, now: Long, days: HabitDays, revi
                 }
                 continue
             }
-            val suggestion = suggestMealBreak(meal, type, window, days, today, work, dismissed, busy) ?: continue
+            val suggestion = suggestMealBreak(meal, type, window, days, today, work, dismissed) ?: continue
             anyMeal = true
             val (start, end) = suggestion.startMinute to suggestion.endMinute
             val keys = suggestion.hours.map { dismissedKey(meal, type, it) }
@@ -173,15 +172,6 @@ private fun RoutineCard(activity: MainActivity, now: Long, days: HabitDays, revi
                 ActionRow("Not a meal", "Stop suggesting a break at this time") {
                     store.dismissMealHours(keys)
                     activity.notice("Got it. Tapwell won’t suggest a $name break then.")
-                }
-                ActionRow("Pause as busy time", "For a meeting or class instead") {
-                    pending = PendingChange("Pause reminders as a busy time?",
-                        "Reminders due ${range(start, end)} on ${type.label.lowercase()} will wait until it ends. Edit or remove it in " +
-                            "Settings → Reminders → Busy times.", "Add") {
-                        store.saveBusyPauses(store.busyPauses() + BusyPause(java.util.UUID.randomUUID().toString(), "Busy time", start, end, typeDays(type)))
-                        store.dismissMealHours(keys)
-                        activity.notice("Busy time ${range(start, end)} added")
-                    }
                 }
             }
         }

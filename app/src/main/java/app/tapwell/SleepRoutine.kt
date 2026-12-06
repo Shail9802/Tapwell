@@ -48,12 +48,21 @@ internal class SleepStore(context: Context) {
     }
     fun extend(now: Long) { prefs.edit().putLong("quiet_until", maxOf(now, quietUntil()) + 60 * MINUTE).apply() }
     fun finish(start: Long, end: Long, rested: Int) {
-        require(end > start && end - start <= 24 * 60 * MINUTE && rested in 1..5)
+        require(end > start && end - start <= 24 * 60 * MINUTE && rested in 0..5)
         val array = JSONArray()
         (nights() + SleepNight(start, end, rested)).takeLast(90).forEach {
             array.put(JSONObject().put("start", it.start).put("end", it.end).put("rested", it.rested))
         }
         prefs.edit().putString("nights", array.toString()).remove("start").remove("quiet_until").apply()
+    }
+    /** Rates a night that ended on its own. */
+    fun rate(start: Long, rested: Int) {
+        require(rested in 1..5)
+        val array = JSONArray()
+        nights().map { if (it.start == start) it.copy(rested = rested) else it }.forEach {
+            array.put(JSONObject().put("start", it.start).put("end", it.end).put("rested", it.rested))
+        }
+        prefs.edit().putString("nights", array.toString()).apply()
     }
     fun cancel() { prefs.edit().remove("start").remove("quiet_until").apply() }
     fun clear() { prefs.edit().clear().apply() }
@@ -69,7 +78,9 @@ internal fun SleepRoutine(activity: MainActivity, now: Long) {
     var clear by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf(false) }
     var options by remember { mutableStateOf(false) }
-    val nights = remember(revision) { sleep.nights() }
+    // A Water log elsewhere in the app can end the night, so the diary also follows the store's revision.
+    val storeRevision by activity.store.revision.collectAsState()
+    val nights = remember(revision, storeRevision) { sleep.nights() }
     val configured = remember(revision) { sleep.configured() }
     val zone = ZoneId.systemDefault()
     val suggestion = remember(revision) { suggestSleep(sleep.age(), sleep.wake(), nights, zone) }
@@ -112,14 +123,14 @@ internal fun SleepRoutine(activity: MainActivity, now: Long) {
                     sleep.begin(System.currentTimeMillis(), zone); refresh()
                 }
             }
-            Text("Reminders stay quiet from when you start until your wake-up time.",
+            Text("Reminders stay quiet until your wake-up time. After that, your first Water log is when you woke up.",
                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         } else {
             Surface(color = colors.secondaryContainer, shape = MaterialTheme.shapes.medium) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Bedtime since ${clockAt(sleep.start())}", style = MaterialTheme.typography.titleMedium)
-                    Text("Reminders are quiet until ${clockAt(sleep.quietUntil())}. Tapwell logs time in bed, not measured sleep.",
-                        style = MaterialTheme.typography.bodyMedium)
+                    Text("Reminders are quiet until ${clockAt(sleep.quietUntil())}. Your first Water log after that is " +
+                        "your wake-up time, or check in below.", style = MaterialTheme.typography.bodyMedium)
                 }
             }
             ExpressiveAction(onClick = { checkIn = true }, modifier = Modifier.fillMaxWidth()) { Text("I’m up · check in") }
@@ -129,21 +140,36 @@ internal fun SleepRoutine(activity: MainActivity, now: Long) {
             }
         }
     }
+    // A night that ended on the first Water log asks how rested you feel, once, the same day.
+    nights.lastOrNull()?.takeIf { it.rested == 0 && now - it.end < 18 * 60 * MINUTE }?.let { night ->
+        UiSection("Good morning") {
+            Text("Woke up at ${clockAt(night.end)}, from your first Water log · ${spanText(night.minutes)} in bed",
+                style = MaterialTheme.typography.bodyMedium)
+            GroupLabel("How rested do you feel?")
+            ChoiceSegments((1..5).map { it to "$it" }, 0) { sleep.rate(night.start, it); refresh() }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Exhausted", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                Text("Fully rested", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+            }
+        }
+    }
     UiSection("Last 7 nights") {
         val recent = nights.takeLast(7)
         if (recent.isEmpty()) {
-            Text("No nights logged yet. Start bedtime tonight, then check in when you wake up.",
+            Text("No nights logged yet. Start bedtime tonight; your first Water log in the morning ends the night.",
                 style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
         } else {
             SleepBars(recent, zone)
             recent.reversed().forEachIndexed { index, night ->
                 if (index > 0) HorizontalDivider(color = colors.outlineVariant)
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(Instant.ofEpochMilli(night.end).atZone(zone).format(nightDate), Modifier.weight(1f),
+                    // Named by the evening it began, so a 1 AM bedtime stays with the night before.
+                    Text(nightOf(night.start, zone).format(nightDate), Modifier.weight(1f),
                         style = MaterialTheme.typography.bodyLarge)
                     Column(horizontalAlignment = Alignment.End) {
                         Text(spanText(night.minutes), style = MaterialTheme.typography.titleSmall)
-                        Text("Rested ${night.rested} of 5", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                        Text(if (night.rested == 0) "Not rated" else "Rested ${night.rested} of 5",
+                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                     }
                 }
             }
@@ -246,9 +272,10 @@ private fun SleepBars(nights: List<SleepNight>, zone: ZoneId) {
     val day = remember { java.time.format.DateTimeFormatter.ofPattern("EEE") }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         nights.forEach { night ->
-            val date = Instant.ofEpochMilli(night.end).atZone(zone)
+            val date = nightOf(night.start, zone)
             Column(Modifier.weight(1f).semantics(mergeDescendants = true) {
-                contentDescription = "${date.format(nightDate)}, ${spanText(night.minutes)}, rested ${night.rested} of 5"
+                contentDescription = "Night of ${date.format(nightDate)}, ${spanText(night.minutes)}, " +
+                    if (night.rested == 0) "not rated" else "rested ${night.rested} of 5"
             }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Box(Modifier.fillMaxWidth().height(96.dp), contentAlignment = Alignment.BottomCenter) {
                     Box(Modifier.fillMaxWidth(.7f).fillMaxHeight((night.minutes / 720f).coerceIn(.04f, 1f))

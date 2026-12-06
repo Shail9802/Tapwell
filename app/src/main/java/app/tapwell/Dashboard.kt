@@ -1,5 +1,7 @@
 package app.tapwell
 
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+
 import androidx.compose.ui.semantics.onClick
 
 import androidx.compose.ui.semantics.role
@@ -491,10 +493,23 @@ private fun HabitsPage(
     }
     store.habits().forEach { habit ->
         androidx.compose.runtime.key(habit.id) {
-            HabitCard(activity, habit, now, onConfigure = { onEdit(habit.id) }, onManageTags = { manageTags(habit.tagSlot) })
+            // A widget tap opens this habit: scroll its card into view, ready for a tag scan.
+            val bring = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+            val requested = activity.requestedHabit == habit.id
+            LaunchedEffect(requested) {
+                if (requested) {
+                    kotlinx.coroutines.delay(300)
+                    bring.bringIntoView()
+                    activity.requestedHabit = null
+                }
+            }
+            Box(Modifier.bringIntoViewRequester(bring)) {
+                HabitCard(activity, habit, now, onConfigure = { onEdit(habit.id) }, onManageTags = { manageTags(habit.tagSlot) })
+            }
         }
     }
     MealCard(activity, now)
+    BusyTodayCard(activity, now)
     AchievementsSummary(progress, onOpen = { achievements = true })
     if (achievements) AchievementsSheet(activity, store, now, dismiss = { achievements = false })
     editingId?.let { id ->
@@ -625,7 +640,6 @@ private fun SetupPage(
     var waterHealth by rememberSaveable { mutableStateOf(false) }
     var quietHours by rememberSaveable { mutableStateOf(false) }
     var mealSnoozes by rememberSaveable { mutableStateOf(false) }
-    var busyTimes by rememberSaveable { mutableStateOf(false) }
     var about by rememberSaveable { mutableStateOf(false) }
     val sections = listOf("Reminders", "Tags", "Access", "App")
     val accessMissing = !blocker || !nfc || !notify || !alarms || !popups
@@ -660,7 +674,6 @@ private fun SetupPage(
                     val store = activity.store
                     val hours = store.quietHours()
                     val meals = Meal.entries.filter { store.mealSnooze(it).enabled }
-                    val busy = store.busyPauses().filter { it.enabled }
                     SettingsGroup("When reminders pause") {
                         SettingsRow("Quiet hours",
                             if (hours.enabled) "Paused ${clockText(activity, hours.startMinute)}–${clockText(activity, hours.endMinute)} every night"
@@ -669,11 +682,7 @@ private fun SetupPage(
                             if (meals.isEmpty()) "Off · pause reminders during lunch and dinner"
                             else meals.joinToString(" · ") { meal ->
                                 store.mealSnooze(meal).let { "${meal.title} ${clockText(activity, it.startMinute)}–${clockText(activity, it.endMinute)}" }
-                            }, GroupPosition.MIDDLE) { mealSnoozes = true }
-                        SettingsRow("Busy times",
-                            if (busy.isEmpty()) "None · pause reminders during meetings or classes"
-                            else busy.joinToString(" · ") { "${it.name} ${clockText(activity, it.startMinute)}–${clockText(activity, it.endMinute)}" },
-                            GroupPosition.LAST) { busyTimes = true }
+                            }, GroupPosition.LAST) { mealSnoozes = true }
                     }
                     SettingsGroup("How reminders feel") {
                         SettingsRow("Sound & vibration",
@@ -749,7 +758,6 @@ private fun SetupPage(
     }
     if (quietHours) QuietHoursDialog(activity, dismiss = { quietHours = false })
     if (mealSnoozes) MealBreaksDialog(activity, dismiss = { mealSnoozes = false })
-    if (busyTimes) BusyTimesDialog(activity, dismiss = { busyTimes = false })
     if (alertSettings) ReminderAlertsDialog(activity, dismiss = { alertSettings = false })
     if (appearance) AppearanceDialog(activity, dismiss = { appearance = false })
     if (googleSync) BackupDialog(activity, dismiss = { googleSync = false })

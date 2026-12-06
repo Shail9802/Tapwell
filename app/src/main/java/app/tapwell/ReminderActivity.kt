@@ -114,6 +114,8 @@ internal class ReminderActivity : TapActivity() {
         val active = habit != null && settings != null &&
             (test || (state != null && store.habitReady(habit, settings) && state.dueAt in 1..now))
         val needsNfc = habit != null && active && settings?.needsNfc == true && store.hasTags(habit.tagSlot)
+        // QR scanning is offered only when this habit has a QR code tag paired.
+        val qr = needsNfc && habit != null && store.hasQrTag(habit.tagSlot)
         val revision = permissionRevision
         val ready = androidx.compose.runtime.remember(revision) { nfcReady() }
         LaunchedEffect(needsNfc, locked) {
@@ -164,8 +166,10 @@ internal class ReminderActivity : TapActivity() {
                         when {
                             !active -> "This reminder is no longer due."
                             locked -> "Unlock to view and complete this reminder."
-                            needsNfc && !hasNfc -> "Scan your tag’s QR code to log it."
-                            needsNfc && !ready -> "Turn on NFC to scan your tag, or scan its QR code."
+                            needsNfc && !hasNfc && qr -> "Scan your tag’s QR code to log it."
+                            needsNfc && !hasNfc -> "This phone has no NFC. Pair a QR code tag in Settings → Tags to log it."
+                            needsNfc && !ready && qr -> "Turn on NFC to scan your tag, or scan its QR code."
+                            needsNfc && !ready -> "Turn on NFC to scan your tag."
                             test && needsNfc -> "Tap any paired tag to test NFC. Your timer stays as it is."
                             test -> "This preview tests the alert. Your habit and timer stay as they are."
                             habit == Habit.WATER -> "Drink ${waterAmount(this@ReminderActivity, settings?.servingMl ?: 250)}, then hold your phone near your Water tag."
@@ -186,18 +190,19 @@ internal class ReminderActivity : TapActivity() {
                                 onClick = { openSettings(Intent(Settings.ACTION_NFC_SETTINGS)) },
                                 modifier = Modifier.fillMaxWidth()
                             ) { Text("NFC settings") }
-                            androidx.compose.material3.OutlinedButton(onClick = ::scanQrCode, modifier = Modifier.fillMaxWidth()) {
+                            if (qr) androidx.compose.material3.OutlinedButton(onClick = ::scanQrCode, modifier = Modifier.fillMaxWidth()) {
                                 Text("Scan QR code")
                             }
                         }
-                        needsNfc && !ready -> Button(onClick = ::scanQrCode, modifier = Modifier.fillMaxWidth()) { Text("Scan QR code") }
+                        needsNfc && !ready && qr -> Button(onClick = ::scanQrCode, modifier = Modifier.fillMaxWidth()) { Text("Scan QR code") }
+                        needsNfc && !ready -> Unit
                         needsNfc -> {
                             Text(
                                 "Ready to scan",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary
                             )
-                            OutlinedButton(onClick = ::scanQrCode, modifier = Modifier.fillMaxWidth()) { Text("Scan QR code instead") }
+                            if (qr) OutlinedButton(onClick = ::scanQrCode, modifier = Modifier.fillMaxWidth()) { Text("Scan QR code instead") }
                         }
                         active && test -> Button(onClick = ::next, modifier = Modifier.fillMaxWidth()) { Text("Done") }
                         active -> Button(

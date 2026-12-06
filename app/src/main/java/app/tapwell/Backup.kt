@@ -167,7 +167,7 @@ private fun decodeNights(encoded: String): List<JSONObject>? = runCatching {
     val array = JSONArray(encoded)
     require(array.length() <= 1000)
     (0 until array.length()).map { array.getJSONObject(it).also { night ->
-        require(night.getLong("end") > night.getLong("start") && night.getInt("rested") in 1..5)
+        require(night.getLong("end") > night.getLong("start") && night.getInt("rested") in 0..5)
     } }
 }.getOrNull()
 
