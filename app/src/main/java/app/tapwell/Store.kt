@@ -495,7 +495,8 @@ internal class Store private constructor(context: Context) {
             source = source,
             tagLabel = tagLabel,
             early = early,
-            dueAt = state.dueAt
+            // Measured from when the reminder could reach you, not from a due time inside quiet hours or a break.
+            dueAt = state.dueAt.takeIf { it > 0 }?.let { timingReference(it, now, reminderSnoozes(), ZoneId.systemDefault()) } ?: 0L
         )
         val next = completeHabit(current, settings, state, now, manualTracking)
         val active = habits().filter { habitReady(it, habitSettings(it)) }.mapTo(HashSet()) { it.id }

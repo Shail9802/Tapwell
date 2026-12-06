@@ -283,4 +283,22 @@ class RulesTest {
         assertNull(renamedTags(tags, "removed", "Kitchen"))
         assertEquals(TAG_NAME_MAX, renamedTags(tags, "04a1b2c3", "x".repeat(60))!!["04a1b2c3"]!!.length)
     }
+
+    @Test fun logTimingIgnoresTimeHeldByQuietHours() {
+        fun at(day: Int, hour: Int, minute: Int) =
+            java.time.LocalDate.of(2026, 12, day).atTime(hour, minute).atZone(zone).toInstant().toEpochMilli()
+        val quiet = listOf(ReminderSnooze(true, 22 * 60 + 30, 7 * 60 + 30))
+        // Due 1:39 AM inside quiet hours, logged 8:58 AM: late from 7:30, so 1 hr 28 min, not 7 hr 19 min.
+        assertEquals(at(6, 7, 30), effectiveDue(at(6, 1, 39), quiet, zone))
+        assertEquals(88, dueOffsetMinutes(at(6, 8, 58), timingReference(at(6, 1, 39), at(6, 8, 58), quiet, zone)))
+        // Due 1:00 AM, logged 12:39 AM: still 21 min early.
+        assertEquals(-21, dueOffsetMinutes(at(6, 0, 39), timingReference(at(6, 1, 0), at(6, 0, 39), quiet, zone)))
+        // Logged at 3 AM while the reminder was being held: on time.
+        assertEquals(0, dueOffsetMinutes(at(6, 3, 0), timingReference(at(6, 1, 39), at(6, 3, 0), quiet, zone)))
+        // Outside quiet hours nothing changes.
+        assertEquals(15, dueOffsetMinutes(at(6, 10, 15), timingReference(at(6, 10, 0), at(6, 10, 15), quiet, zone)))
+        // Back-to-back windows are followed: quiet hours, then a busy time from 7:30 to 8:00.
+        val chained = quiet + ReminderSnooze(true, 7 * 60 + 30, 8 * 60, only = java.time.LocalDate.of(2026, 12, 6))
+        assertEquals(at(6, 8, 0), effectiveDue(at(6, 1, 39), chained, zone))
+    }
 }

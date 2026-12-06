@@ -985,7 +985,7 @@ private fun HabitLogEntryRow(context: Context, entry: HabitLogEntry) {
 @Composable
 private fun LogTimingChip(entry: HabitLogEntry) {
     val colors = MaterialTheme.colorScheme
-    val offset = entry.dueAt?.let { dueOffsetMinutes(entry.time, it) }
+    val offset = shownDue(entry)?.let { dueOffsetMinutes(entry.time, it) }
     val (text, container, content) = when {
         offset == null && entry.early -> Triple("Early", colors.secondaryContainer, colors.onSecondaryContainer)
         offset == null -> return
@@ -1032,9 +1032,24 @@ private fun formatHabitLogTime(context: Context, entry: HabitLogEntry): String {
     return clockText(context, Instant.ofEpochMilli(entry.time).atZone(zone))
 }
 
+@Composable
 private fun formatHabitLogSource(context: Context, entry: HabitLogEntry): String {
     val source = if (entry.tagLabel != null) "${entry.source.label} (${entry.tagLabel})" else entry.source.label
     // The early/late amount is in the pill beside the row; this line names the reminder time it was measured against.
-    val due = entry.dueAt ?: return source
+    val due = shownDue(entry) ?: return source
+    // Logged while quiet hours or a break were holding the reminder: there's no reminder time to name.
+    if (due == entry.time) return "$source · while reminders were paused"
     return "$source · reminder ${formatHabitLogTime(context, entry.copy(time = due))}"
+}
+
+/**
+ * The reminder time a log is measured against. Logs saved before 3.8.1 kept the raw due time, so one due inside
+ * quiet hours is moved to when quiet hours ended, using this phone's current quiet hours.
+ */
+@Composable
+private fun shownDue(entry: HabitLogEntry): Long? {
+    val due = entry.dueAt ?: return null
+    val store = (androidx.compose.ui.platform.LocalContext.current as? TapActivity)?.store ?: return due
+    val quiet = store.quietHours()
+    return timingReference(due, entry.time, listOf(ReminderSnooze(quiet.enabled, quiet.startMinute, quiet.endMinute)), ZoneId.systemDefault())
 }

@@ -197,6 +197,35 @@ internal fun snoozedUntil(windows: List<ReminderSnooze>, at: Long, zone: ZoneId)
 internal fun quietUntil(hours: QuietHours, at: Long, zone: ZoneId): Long =
     snoozedUntil(listOf(ReminderSnooze(hours.enabled, hours.startMinute, hours.endMinute)), at, zone)
 
+/**
+ * When a reminder due at [dueAt] could actually reach you: pushed past quiet hours, meal breaks and busy times,
+ * following back-to-back windows. Early/late timing is measured from here, so a reminder due at 1:39 AM inside
+ * quiet hours that end at 7:30 AM counts from 7:30.
+ */
+internal fun effectiveDue(dueAt: Long, windows: List<ReminderSnooze>, zone: ZoneId): Long {
+    var due = dueAt
+    repeat(6) {
+        val until = snoozedUntil(windows, due, zone)
+        if (until <= due) return due
+        due = until
+    }
+    return due
+}
+
+/**
+ * The time a log at [logTime] is measured against. Before the due time it's early, from the due time. After the
+ * reminder could reach you ([effectiveDue]) it's late, from then, so quiet hours or a break don't count as delay.
+ * In between, the reminder was being held, so the log counts as on time.
+ */
+internal fun timingReference(dueAt: Long, logTime: Long, windows: List<ReminderSnooze>, zone: ZoneId): Long {
+    val effective = effectiveDue(dueAt, windows, zone)
+    return when {
+        logTime < dueAt -> dueAt
+        logTime >= effective -> effective
+        else -> logTime
+    }
+}
+
 internal fun deferReminder(trigger: Long, now: Long, windows: List<ReminderSnooze>, zone: ZoneId): Long =
     if (trigger == 0L) 0L else maxOf(trigger, snoozedUntil(windows, maxOf(trigger, now), zone))
 

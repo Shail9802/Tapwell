@@ -27,3 +27,12 @@ Tested on a Samsung S21 FE (360 dp wide, font scale 0.9, dark theme) with the re
 - **"Good morning" card:** no night has ended this way on the test phone yet.
 - **Already-logged meals:** no lunch or dinner was logged on the test phone, so the hidden button after logging was checked in code only.
 - **Privacy page:** the text change wasn't opened in a browser.
+
+## 3.8.1: early/late ignores quiet hours
+
+Log timing is measured from when the reminder could reach you. A log after quiet hours, a meal break or a busy time ends is late from that end. A log made while the reminder was being held is on time, and its line reads "while reminders were paused". A log before the due time is still early from the due time.
+
+Logs saved earlier are corrected on screen using the phone's current quiet hours. Insights summaries recorded before 3.8.1 keep their old offsets.
+
+Checked on the S21 FE with four temporary in-memory sample logs, removed before the release build. With quiet hours ending at 7:00 AM: due 1:39 AM and logged 8:58 AM showed "1 hr 58 min late, reminder 7:00 AM". Due 1:00 AM and logged 12:39 AM showed "21 min early". Logged at 3:00 AM showed "On time, while reminders were paused". Due 10:00 AM and logged 10:15 AM showed "15 min late". The 7-day log history also rendered with the new code. `RulesTest` covers the maintainer's exact case: 7:30 AM end, 1 hr 28 min late.
+
