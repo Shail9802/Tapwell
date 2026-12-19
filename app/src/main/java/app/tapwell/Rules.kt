@@ -229,6 +229,46 @@ internal fun timingReference(dueAt: Long, logTime: Long, windows: List<ReminderS
 internal fun deferReminder(trigger: Long, now: Long, windows: List<ReminderSnooze>, zone: ZoneId): Long =
     if (trigger == 0L) 0L else maxOf(trigger, snoozedUntil(windows, maxOf(trigger, now), zone))
 
+/**
+ * How reminders behave while driving. [cars] holds the Bluetooth addresses of the user's cars; [motion] uses
+ * Android's in-vehicle activity detection. Either source alone counts as driving.
+ */
+internal data class DrivingSettings(
+    val enabled: Boolean = false,
+    val motion: Boolean = false,
+    val cars: Set<String> = emptySet(),
+    val waterAfterMinutes: Int = 60
+)
+
+internal const val DRIVING_MIN_MINUTES = 15
+internal const val DRIVING_MAX_MINUTES = 12 * 60
+/** A drive older than this is treated as a missed "stopped" signal rather than holding reminders forever. */
+internal const val DRIVING_MAX_MILLIS = 16 * 60 * MINUTE
+
+/**
+ * The start of the current drive, or 0. The earliest active source wins, so switching from motion to the car's
+ * Bluetooth mid-drive keeps one continuous drive. A stale start (missed "stopped" signal) is ignored.
+ */
+internal fun drivingSince(motionSince: Long, carSince: Long, now: Long): Long {
+    val since = listOf(motionSince, carSince).filter { it in 1..now }.minOrNull() ?: return 0L
+    return if (now - since > DRIVING_MAX_MILLIS) 0L else since
+}
+
+/**
+ * Holds a reminder while driving. Only Water may still reach you, and only at each full [waterAfterMillis] of the
+ * drive: the first checkpoint at or after its normal trigger. Other habits wait (0) until the drive ends, when
+ * the normal schedule resumes and anything due reminds you once.
+ */
+internal fun drivingTrigger(habit: Habit, trigger: Long, drivingSince: Long, waterAfterMillis: Long): Long = when {
+    trigger == 0L || drivingSince == 0L -> trigger
+    habit != Habit.WATER -> 0L
+    else -> {
+        val elapsed = trigger - drivingSince
+        val checkpoints = if (elapsed <= waterAfterMillis) 1L else (elapsed + waterAfterMillis - 1) / waterAfterMillis
+        drivingSince + checkpoints * waterAfterMillis
+    }
+}
+
 internal enum class ActivityCount {
     FOCUS_PROMPT, FOCUS_LEFT, FOCUS_OPENED, HABIT_REMINDER, HABIT_DONE, HABIT_EARLY, HABIT_NFC_SCAN
 }

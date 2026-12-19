@@ -190,6 +190,61 @@ internal class Store private constructor(context: Context) {
 
     fun sleepSessionUntil(): Long = SleepStore(application).quietUntil()
 
+    fun drivingSettings(): DrivingSettings = DrivingSettings(
+        enabled = prefs.getBoolean("driving_enabled", false),
+        motion = prefs.getBoolean("driving_motion", false),
+        cars = prefs.getStringSet("driving_cars", null).orEmpty().toSet(),
+        waterAfterMinutes = prefs.getInt("driving_water_minutes", 60).coerceIn(DRIVING_MIN_MINUTES, DRIVING_MAX_MINUTES)
+    )
+
+    fun saveDrivingSettings(settings: DrivingSettings) {
+        if (settings.waterAfterMinutes !in DRIVING_MIN_MINUTES..DRIVING_MAX_MINUTES) return
+        val edit = prefs.edit()
+            .putBoolean("driving_enabled", settings.enabled)
+            .putBoolean("driving_motion", settings.motion)
+            .putStringSet("driving_cars", settings.cars)
+            .putInt("driving_water_minutes", settings.waterAfterMinutes)
+        if (!settings.motion) edit.remove("driving_motion_since")
+        val connected = prefs.getString("driving_car_connected", null)
+        if (connected != null && connected !in settings.cars) edit.remove("driving_car_connected").remove("driving_car_since")
+        edit.apply()
+    }
+
+    /** Start of the current drive, or 0 when not driving or the pause is off. */
+    fun drivingSince(now: Long): Long {
+        val settings = drivingSettings()
+        if (!settings.enabled) return 0L
+        val motion = if (settings.motion) prefs.getLong("driving_motion_since", 0) else 0L
+        val car = if (prefs.getString("driving_car_connected", null) in settings.cars) prefs.getLong("driving_car_since", 0) else 0L
+        return drivingSince(motion, car, now)
+    }
+
+    fun setMotionDriving(since: Long?) {
+        if (since == null) prefs.edit().remove("driving_motion_since").apply()
+        else if (prefs.getLong("driving_motion_since", 0) == 0L) prefs.edit().putLong("driving_motion_since", since).apply()
+    }
+
+    fun setCarConnected(address: String, connected: Boolean, at: Long) {
+        if (connected) {
+            if (address !in drivingSettings().cars) return
+            if (prefs.getString("driving_car_connected", null) == address) return
+            prefs.edit().putString("driving_car_connected", address).putLong("driving_car_since", at).apply()
+        } else if (prefs.getString("driving_car_connected", null) == address) {
+            prefs.edit().remove("driving_car_connected").remove("driving_car_since").apply()
+        }
+    }
+
+    fun drivingPermissionAsked(permission: String) = permission in prefs.getStringSet("driving_asked", null).orEmpty()
+
+    fun markDrivingPermissionAsked(permission: String) {
+        prefs.edit().putStringSet("driving_asked", prefs.getStringSet("driving_asked", null).orEmpty() + permission).apply()
+    }
+
+    /** After a reboot no car is connected and the motion state is unknown until the next transition. */
+    fun clearDrivingState() {
+        prefs.edit().remove("driving_motion_since").remove("driving_car_connected").remove("driving_car_since").apply()
+    }
+
     fun dailyLimit(target: String): Int = prefs.getInt("daily_limit_$target", 0)
 
     fun saveDailyLimit(target: String, minutes: Int) {

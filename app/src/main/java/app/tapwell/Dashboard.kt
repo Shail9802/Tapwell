@@ -652,6 +652,7 @@ private fun SetupPage(
     var waterHealth by rememberSaveable { mutableStateOf(false) }
     var quietHours by rememberSaveable { mutableStateOf(false) }
     var mealSnoozes by rememberSaveable { mutableStateOf(false) }
+    var driving by rememberSaveable { mutableStateOf(false) }
     var about by rememberSaveable { mutableStateOf(false) }
     var blockerDialog by rememberSaveable { mutableStateOf(false) }
     var recentScreens by rememberSaveable { mutableStateOf(false) }
@@ -696,7 +697,8 @@ private fun SetupPage(
                             if (meals.isEmpty()) "Off · pause reminders during lunch and dinner"
                             else meals.joinToString(" · ") { meal ->
                                 store.mealSnooze(meal).let { "${meal.title} ${clockText(activity, it.startMinute)}–${clockText(activity, it.endMinute)}" }
-                            }, GroupPosition.LAST) { mealSnoozes = true }
+                            }, GroupPosition.MIDDLE) { mealSnoozes = true }
+                        SettingsRow("While driving", drivingSummary(store.drivingSettings()), GroupPosition.LAST) { driving = true }
                     }
                     SettingsGroup("How reminders feel") {
                         SettingsRow("Sound & vibration",
@@ -773,6 +775,7 @@ private fun SetupPage(
     }
     if (quietHours) QuietHoursDialog(activity, dismiss = { quietHours = false })
     if (mealSnoozes) MealBreaksDialog(activity, dismiss = { mealSnoozes = false })
+    if (driving) DrivingDialog(activity, dismiss = { driving = false })
     if (alertSettings) ReminderAlertsDialog(activity, dismiss = { alertSettings = false })
     if (appearance) AppearanceDialog(activity, dismiss = { appearance = false })
     if (googleSync) BackupDialog(activity, dismiss = { googleSync = false })

@@ -41,6 +41,9 @@ internal object Reminders {
         val waterWait = store.waterWaitUntil(now)
         val pausedNow = maxOf(snoozedUntil(snoozes, now, zone), sessionEnds)
         val sleepEnds = maxOf(quietUntil(store.quietHours(), now, zone), sessionEnds)
+        // While driving, only Water reminds, and only on long drives; the rest waits for the drive to end.
+        val drivingSince = store.drivingSince(now)
+        val waterAfter = store.drivingSettings().waterAfterMinutes * MINUTE
         val popups = arrayListOf<String>()
         for (habit in store.habits()) {
             val settings = store.habitSettings(habit)
@@ -58,17 +61,19 @@ internal object Reminders {
             if (trigger > 0 && sessionEnds > now) trigger = maxOf(trigger, sessionEnds)
             // Water waits a little after a meal; logging it early is still fine.
             if (trigger > 0 && habit == Habit.WATER && waterWait > now) trigger = maxOf(trigger, waterWait)
+            trigger = drivingTrigger(habit, trigger, drivingSince, waterAfter)
             if (state.sentAt == 0L) notifications.cancel(notificationTag(habit), notificationId(habit))
             if (trigger in 1..now) {
                 if (notificationsAllowed(context)) {
                     val importance = notify(context, notifications, habit, settings, state)
                     if (importance >= NotificationManager.IMPORTANCE_DEFAULT) popups.add(habit.id)
                     store.markReminderSent(habit, state, now, posted = importance > NotificationManager.IMPORTANCE_NONE)
-                    trigger = deferReminder(reminderTrigger(settings, state.copy(sentAt = now)), now, snoozes, zone)
+                    trigger = drivingTrigger(habit, deferReminder(reminderTrigger(settings, state.copy(sentAt = now)), now, snoozes, zone),
+                        drivingSince, waterAfter)
                 } else {
                     trigger = now + DEFAULT_RETRY_MINUTES * MINUTE
                 }
-            } else if (pausedNow == 0L && waterWait == 0L && habit == Habit.WATER && hasPendingAlert(state, now) &&
+            } else if (pausedNow == 0L && waterWait == 0L && drivingSince == 0L && habit == Habit.WATER && hasPendingAlert(state, now) &&
                 notificationsAllowed(context) && notifications.activeNotifications.none {
                     it.id == notificationId(Habit.WATER) && it.notification.deleteIntent != null
                 }
@@ -139,7 +144,7 @@ internal object Reminders {
         if (!store.habitReady(habit, settings) || !hasPendingAlert(state, now)) return
         val zone = ZoneId.systemDefault()
         if (snoozedUntil(store.reminderSnoozes(), now, zone) > now || store.sleepSessionUntil() > now ||
-            store.mealPauseUntil(now) > 0 || store.waterWaitUntil(now) > 0) {
+            store.mealPauseUntil(now) > 0 || store.waterWaitUntil(now) > 0 || store.drivingSince(now) > 0) {
             // Schedule the wake boundary instead of recreating a dismissed Water notification
             // during a meal or overnight quiet hours.
             reconcile(context)
@@ -154,6 +159,8 @@ internal object Reminders {
     }
 
     private fun showPopup(context: Context, manager: NotificationManager, screen: Intent) {
+        // Never cover navigation with a full-screen prompt while driving; the notification is enough.
+        if (Store.get(context).drivingSince(System.currentTimeMillis()) > 0) return
         if (!Settings.canDrawOverlays(context) || manager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL) return
         try {
             context.startActivity(screen)
@@ -264,6 +271,8 @@ class ReminderReceiver : BroadcastReceiver() {
             MealAlerts.TICK, MealAlerts.START, MealAlerts.SKIP, MealAlerts.FINISH, MealAlerts.NOT_YET -> MealAlerts.handle(context, intent)
             else -> {
                 if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) migrateLauncherAppearance(context)
+                if (intent.action == Intent.ACTION_BOOT_COMPLETED) Store.get(context).clearDrivingState()
+                if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) Driving.sync(context)
                 Reminders.reconcile(context)
                 if (Store.get(context).waterExportEnabled()) WaterHealth.schedule(context)
                 FocusWatcher.sync(context)

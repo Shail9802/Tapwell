@@ -21,8 +21,8 @@ android {
         applicationId = "app.tapwell"
         minSdk = 31
         targetSdk = 36
-        versionCode = 46
-        versionName = "3.9.0"
+        versionCode = 47
+        versionName = "3.10.0"
         buildConfigField("boolean", "SAMSUNG_HEALTH_APPROVED", (samsungSdk != null && samsungApproved).toString())
         resValue("string", "google_web_client_id", providers.gradleProperty("tapwellGoogleWebClientId")
             .getOrElse("722832906948-2226jgg6oogc8unq3608mihn0nl5tgff.apps.googleusercontent.com"))
@@ -62,6 +62,7 @@ dependencies {
     implementation("androidx.health.connect:connect-client:1.1.0")
     // QR tags: Google's code scanner runs in Play services (no camera permission); ZXing only draws codes.
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    implementation("com.google.android.gms:play-services-location:21.3.0")
     implementation("com.google.zxing:core:3.5.3")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")

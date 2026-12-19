@@ -44,6 +44,7 @@ All Kotlin paths below are relative to `app/src/main/java/app/tapwell/` unless n
 | QR tags | `QrTags.kt`, `QrTagWizard.kt` | Google code scanner, QR image generation/saving, three-step QR tag creation |
 | Water journal/export | `WaterEvents.kt`, `WaterHealth.kt`, `WaterHealthDialog.kt`, `SamsungWater.kt` | Confirmed drink events, opt-in destination, retry/idempotency and privacy controls |
 | Platform integrations | `SystemReminders.kt`, `NfcAutomation.kt` | External reminder drafts, Samsung routines and managed-device NFC control |
+| Driving pause | `Driving.kt`, `DrivingUi.kt`, `drivingTrigger` in `Rules.kt` | Car Bluetooth (ACL broadcasts) and in-vehicle activity transitions set a local drive start; reconcile holds all but long-drive Water checkpoints and suppresses pop-ups |
 | Samsung implementation variants | `app/src/samsung/.../SamsungWaterApi.kt`, `app/src/noSamsung/.../SamsungWaterApi.kt` | Licensed implementation or default no-SDK stub |
 | Android entry points/resources | `app/src/main/AndroidManifest.xml`, `app/src/main/res/` | Permissions, activities, receivers, services, widgets, icons and XML layouts |
 | Tests | `app/src/test/java/app/tapwell/` | Pure rule, identity, merge, unit, recovery, sleep and water-event tests |

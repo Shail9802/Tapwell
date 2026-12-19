@@ -113,10 +113,32 @@ internal abstract class TapActivity : ComponentActivity() {
         permissionRevision++
         Reminders.reconcile(this)
     }
+    private var afterDrivingPermission: ((Boolean) -> Unit)? = null
+    private val drivingPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        permissionRevision++
+        afterDrivingPermission?.invoke(granted)
+        afterDrivingPermission = null
+    }
+
+    /** Asks for Physical activity or Nearby devices access for the driving pause; [then] receives the answer. */
+    fun requestDrivingPermission(permission: String, then: (Boolean) -> Unit) {
+        if (Driving.granted(this, permission)) return then(true)
+        val asked = store.drivingPermissionAsked(permission)
+        // After two refusals Android stops asking; the only way back is Tapwell's app settings.
+        if (asked && !shouldShowRequestPermissionRationale(permission)) {
+            openSettings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", packageName, null)))
+            return
+        }
+        store.markDrivingPermissionAsked(permission)
+        afterDrivingPermission = then
+        drivingPermission.launch(permission)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Detection registrations don't survive Play services data resets; renewing them is cheap and idempotent.
+        Driving.sync(this)
         androidx.core.content.ContextCompat.registerReceiver(
             this, nfcStateReceiver, IntentFilter(NfcAdapter.ACTION_ADAPTER_STATE_CHANGED),
             androidx.core.content.ContextCompat.RECEIVER_EXPORTED
