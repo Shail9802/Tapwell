@@ -134,6 +134,7 @@ internal abstract class TapActivity : ComponentActivity() {
         permissionRevision++
         syncReader()
         Reminders.reconcile(this)
+        FocusWatcher.sync(this)
     }
 
     override fun onPause() {

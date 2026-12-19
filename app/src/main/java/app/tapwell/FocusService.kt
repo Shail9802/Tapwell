@@ -4,7 +4,6 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -16,7 +15,7 @@ class FocusService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private val inspect = Runnable { inspectForeground() }
     private val expiry = Runnable { inspectForeground() }
-    private var lastIntercept = Long.MIN_VALUE
+    private val policy = FocusPolicy()
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -42,43 +41,26 @@ class FocusService : AccessibilityService() {
     private fun inspectForeground() {
         handler.removeCallbacks(expiry)
         val store = Store.get(this)
+        // With the Usage access blocker chosen, FocusWatcher shows the gate; two blockers would prompt twice.
+        if (store.focusBlocker() != FocusBlocker.ACCESSIBILITY) return
         val locks = store.locks()
         if (locks.isEmpty()) return
         val root = rootInActiveWindow ?: return
-        val foreground = root.packageName?.toString() ?: return
-        val target = when {
-            foreground in locks -> foreground
-            foreground == YOUTUBE && SHORTS in locks && showsShorts(root) -> SHORTS
-            else -> return
-        }
-        val left = store.accessLeft(target)
-        if (left > 0) {
-            val budget = FocusUsage.budget(this, target, store.dailyLimit(target), System.currentTimeMillis())
-            if (budget.blocked == null) {
-                handler.postDelayed(expiry, minOf(left, budget.remaining) + 80)
-                return
+        val target = focusTarget(root.packageName?.toString(), locks) { showsShorts(root) }
+        val decision = policy.decide(target, target?.let(store::accessLeft) ?: 0L, {
+            FocusUsage.budget(this, target!!, store.dailyLimit(target), System.currentTimeMillis())
+        }, SystemClock.elapsedRealtime())
+        when (decision) {
+            FocusDecision.Ignore -> Unit
+            is FocusDecision.Allow -> handler.postDelayed(expiry, decision.recheckIn)
+            is FocusDecision.Wait -> handler.postDelayed(expiry, decision.recheckIn)
+            is FocusDecision.Gate -> if (decision.pressBack && performGlobalAction(GLOBAL_ACTION_BACK)) {
+                // Give YouTube time to close the player before bringing the gate to the front.
+                handler.postDelayed({ openFocusGate(this, decision.target) }, 300)
+            } else {
+                openFocusGate(this, decision.target)
             }
         }
-        val now = SystemClock.elapsedRealtime()
-        if (lastIntercept != Long.MIN_VALUE && now - lastIntercept < 500) {
-            handler.postDelayed(expiry, 500 - (now - lastIntercept))
-            return
-        }
-        lastIntercept = now
-        if (target == SHORTS && performGlobalAction(GLOBAL_ACTION_BACK)) {
-            // Give YouTube time to close the player before bringing the gate to the front.
-            handler.postDelayed({ openGate(SHORTS) }, 300)
-        } else {
-            openGate(target)
-        }
-    }
-
-    private fun openGate(target: String) {
-        startActivity(
-            Intent(this, GateActivity::class.java)
-                .putExtra(GateActivity.EXTRA_TARGET, target)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        )
     }
 
     private fun showsShorts(root: AccessibilityNodeInfo): Boolean {

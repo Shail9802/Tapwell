@@ -244,7 +244,7 @@ internal fun RestoreDialog(activity: MainActivity, file: BackupFile, dismiss: ()
 }
 
 @Composable
-private fun ModeOption(selected: Boolean, title: String, detail: String, onSelect: () -> Unit) {
+internal fun ModeOption(selected: Boolean, title: String, detail: String, onSelect: () -> Unit) {
     Row(Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton, onClick = onSelect),
         verticalAlignment = Alignment.CenterVertically) {
         RadioButton(selected, onClick = null)

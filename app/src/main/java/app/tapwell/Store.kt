@@ -197,6 +197,14 @@ internal class Store private constructor(context: Context) {
         prefs.edit().putInt("daily_limit_$target", minutes).apply()
     }
 
+    /** How this phone notices locked apps. Device-local: backups and sync never copy it. */
+    fun focusBlocker(): FocusBlocker =
+        FocusBlocker.entries.firstOrNull { it.name == prefs.getString("focus_blocker", null) } ?: FocusBlocker.ACCESSIBILITY
+
+    fun saveFocusBlocker(blocker: FocusBlocker) {
+        prefs.edit().putString("focus_blocker", blocker.name).apply()
+    }
+
     fun wallpaperColors(): Boolean = prefs.getBoolean("wallpaper_colors", true)
 
     fun setWallpaperColors(enabled: Boolean) {

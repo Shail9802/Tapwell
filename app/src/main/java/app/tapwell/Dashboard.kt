@@ -128,7 +128,14 @@ internal fun Dashboard(activity: MainActivity) {
     }
     var tagSlot by remember { mutableStateOf<TagSlot?>(null) }
     val revision = activity.permissionRevision
-    val blocker = remember(revision) { FocusService.enabled(activity) }
+    val storeRevision by store.revision.collectAsState()
+    val blockerMode = remember(storeRevision) { store.focusBlocker() }
+    val blocker = remember(revision, blockerMode) {
+        if (blockerMode == FocusBlocker.USAGE) FocusWatcher.ready(activity) else FocusService.enabled(activity)
+    }
+    // Adding the first lock, removing the last one or changing the method starts or stops the Usage access blocker.
+    val watcherWanted = remember(storeRevision, revision) { FocusWatcher.wanted(activity) }
+    LaunchedEffect(watcherWanted) { FocusWatcher.sync(activity) }
     val nfc = remember(revision) { activity.nfcReady() }
     val notify = remember(revision) { Reminders.notificationsAllowed(activity) }
     val alarms = remember(revision) { Reminders.exactAllowed(activity) }
@@ -201,7 +208,7 @@ internal fun Dashboard(activity: MainActivity) {
                     Tab.STATS -> ActivityPage(activity, now)
                     Tab.SLEEP -> SleepRoutine(activity, now)
                     Tab.SETUP -> SetupPage(
-                        activity, blocker, nfc, notify, alarms, popups,
+                        activity, blocker, blockerMode, nfc, notify, alarms, popups,
                         section = setupSection, onSectionChange = { setupSection = it }, manageTags = { tagSlot = it }
                     )
                 }
@@ -242,7 +249,9 @@ private fun FocusPage(activity: MainActivity, now: Long, blocker: Boolean, onSet
             else -> "Focus lock is on"
         },
         when {
-            !blocker -> "Tapwell needs Accessibility access to stop locked apps from opening."
+            !blocker -> if (store.focusBlocker() == FocusBlocker.USAGE)
+                "Tapwell needs Usage access and Display over other apps to stop locked apps from opening."
+                else "Tapwell needs Accessibility access to stop locked apps from opening."
             !paired -> "Locked apps open only after you scan your Focus tag. Pair one to finish setting up."
             locks.isEmpty() -> "Add an app below. It will open only after you scan your Focus tag."
             else -> "${locks.size} locked · each scan opens an app for ${store.unlockMinutes()} min"
@@ -279,6 +288,7 @@ private fun FocusPage(activity: MainActivity, now: Long, blocker: Boolean, onSet
                 val status = when {
                     removal > 0 -> "Leaves Focus in ${timeLeft(removal)}"
                     access > 0 -> "Open now · ${timeLeft(access)} left"
+                    target == SHORTS && store.focusBlocker() == FocusBlocker.USAGE -> "Shorts only · not blocked with Usage access"
                     target == SHORTS -> "Shorts only"
                     else -> "Whole app"
                 } + if (limit > 0) " · $limit min a day" else ""
@@ -628,7 +638,7 @@ private fun HabitCard(activity: MainActivity, habit: Habit, now: Long, onConfigu
 
 @Composable
 private fun SetupPage(
-    activity: MainActivity, blocker: Boolean,
+    activity: MainActivity, blocker: Boolean, blockerMode: FocusBlocker,
     nfc: Boolean, notify: Boolean, alarms: Boolean, popups: Boolean,
     section: String, onSectionChange: (String) -> Unit, manageTags: (TagSlot) -> Unit
 ) {
@@ -641,6 +651,8 @@ private fun SetupPage(
     var quietHours by rememberSaveable { mutableStateOf(false) }
     var mealSnoozes by rememberSaveable { mutableStateOf(false) }
     var about by rememberSaveable { mutableStateOf(false) }
+    var blockerDialog by rememberSaveable { mutableStateOf(false) }
+    var recentScreens by rememberSaveable { mutableStateOf(false) }
     val sections = listOf("Reminders", "Tags", "Access", "App")
     val accessMissing = !blocker || !nfc || !notify || !alarms || !popups
     SecondaryTabRow(
@@ -710,12 +722,8 @@ private fun SetupPage(
                         modifier = Modifier.padding(horizontal = 20.dp))
                     SettingsGroup(null) {
                         fun status(ready: Boolean) = if (ready) RowStatus.READY else RowStatus.NEEDED
-                        SettingsRow("App blocking",
-                            if (blocker) "Accessibility is on. Google Pay and Google Wallet may block payments while it’s on."
-                            else "Lets Tapwell stop locked apps from opening. Turn on Tapwell in Accessibility.",
-                            GroupPosition.FIRST, status(blocker)) {
-                            activity.openSettings(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                        }
+                        SettingsRow("App blocking", blockerSummary(blockerMode, blocker),
+                            GroupPosition.FIRST, status(blocker)) { blockerDialog = true }
                         SettingsRow("NFC", if (nfc) "Ready to scan your tags." else "Turn on NFC to scan your habit and Focus tags.",
                             GroupPosition.MIDDLE, status(nfc)) {
                             activity.openSettings(Intent(Settings.ACTION_NFC_SETTINGS))
@@ -729,6 +737,11 @@ private fun SetupPage(
                         SettingsRow("Pop-up reminders", "Shows the scan prompt over other apps and the lock screen.",
                             GroupPosition.LAST, status(popups)) {
                             activity.openSettings(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${activity.packageName}")))
+                        }
+                    }
+                    SettingsGroup("Troubleshooting") {
+                        SettingsRow("Recent app screens", "Which screens Android reports in front, such as whether YouTube Shorts has its own") {
+                            recentScreens = true
                         }
                     }
                 }
@@ -763,6 +776,8 @@ private fun SetupPage(
     if (googleSync) BackupDialog(activity, dismiss = { googleSync = false })
     if (waterHealth) WaterHealthDialog(activity, dismiss = { waterHealth = false })
     if (about) AboutDialog(activity, dismiss = { about = false })
+    if (blockerDialog) FocusBlockerDialog(activity, dismiss = { blockerDialog = false })
+    if (recentScreens) RecentScreensDialog(activity, dismiss = { recentScreens = false })
     if (nfcAutomation) NfcAutomationDialog(activity, dismiss = { nfcAutomation = false })
 }
 

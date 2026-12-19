@@ -266,6 +266,7 @@ class ReminderReceiver : BroadcastReceiver() {
                 if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) migrateLauncherAppearance(context)
                 Reminders.reconcile(context)
                 if (Store.get(context).waterExportEnabled()) WaterHealth.schedule(context)
+                FocusWatcher.sync(context)
             }
         }
     }
