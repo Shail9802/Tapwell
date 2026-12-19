@@ -31,7 +31,7 @@ All Kotlin paths below are relative to `app/src/main/java/app/tapwell/` unless n
 | Theme and motion | `Theme.kt`, `Expressive.kt`, `Appearance.kt` | Dynamic colors, Material Expressive shapes/motion, icon variants |
 | Domain rules | `Rules.kt` | Habits/tags, completion, deadlines, work windows, quiet hours and reminder-cycle decisions |
 | Local persistence | `Store.kt` | App-private preference-backed state, habit logging, activity counts and export journal updates |
-| Focus enforcement | `FocusPolicy.kt`, `FocusService.kt`, `FocusWatcher.kt`, `FocusBlockerUi.kt`, `FocusUsage.kt` | Shared gate decision; Accessibility blocker with Shorts detection; optional Usage access blocker (foreground service, whole apps only) chosen per device; Android usage totals and daily caps |
+| Focus enforcement | `FocusPolicy.kt`, `FocusBlocking.kt`, `FocusService.kt`, `FocusWatcher.kt`, `FocusBlockerUi.kt`, `FocusUsage.kt` | Shared gate decision; per-device choice of Accessibility, Accessibility only while a locked app is open (service toggled through `WRITE_SECURE_SETTINGS`) or Usage access (whole apps only), with Usage access as fallback; the Accessibility service is limited to the locked packages; Android usage totals and daily caps |
 | NFC | `NfcReading.kt`, `ManageTags.kt`, `HabitTagRecovery.kt`, `HabitTapActivity.kt` | Physical/NDEF reading, passive scans, pairing, recovery and explicit confirmation |
 | Reminders | `Reminders.kt`, `ReminderActivity.kt`, `ReminderAlerts.kt`, `ReminderSoundProvider.kt` | Alarm reconciliation, notification lifecycle, scan pop-up, vibration and chime |
 | Work access | `WorkLocation.kt` | User-initiated location checks and break eligibility |

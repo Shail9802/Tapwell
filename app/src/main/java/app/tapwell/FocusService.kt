@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -16,10 +17,27 @@ class FocusService : AccessibilityService() {
     private val inspect = Runnable { inspectForeground() }
     private val expiry = Runnable { inspectForeground() }
     private val policy = FocusPolicy()
+    // Held here: SharedPreferences keeps its listeners only weakly.
+    private var lockWatch: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        limitToLockedApps()
+        lockWatch = Store.get(this).onLocksChanged(::limitToLockedApps)
+        // The always-on method is back: the Usage access fallback steps aside.
+        FocusWatcher.sync(this)
         inspectForeground()
+    }
+
+    /**
+     * Android sends events only from the packages on the lock list (YouTube for Shorts), so the service hears
+     * nothing from other apps, payment apps included. With no locks it listens to Tapwell alone, since an empty
+     * list would mean every app.
+     */
+    private fun limitToLockedApps() {
+        val info = serviceInfo ?: return
+        info.packageNames = lockedPackages(Store.get(this).locks()).ifEmpty { setOf(packageName) }.toTypedArray()
+        serviceInfo = info
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
@@ -35,6 +53,9 @@ class FocusService : AccessibilityService() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        lockWatch?.let(Store.get(this)::stopWatching)
+        // Turned off in Settings: Usage access stands in if the always-on method was chosen.
+        FocusWatcher.sync(this)
         super.onDestroy()
     }
 
@@ -42,7 +63,7 @@ class FocusService : AccessibilityService() {
         handler.removeCallbacks(expiry)
         val store = Store.get(this)
         // With the Usage access blocker chosen, FocusWatcher shows the gate; two blockers would prompt twice.
-        if (store.focusBlocker() != FocusBlocker.ACCESSIBILITY) return
+        if (store.focusBlocker() == FocusBlocker.USAGE) return
         val locks = store.locks()
         if (locks.isEmpty()) return
         val root = rootInActiveWindow ?: return

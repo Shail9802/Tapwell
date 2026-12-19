@@ -130,9 +130,8 @@ internal fun Dashboard(activity: MainActivity) {
     val revision = activity.permissionRevision
     val storeRevision by store.revision.collectAsState()
     val blockerMode = remember(storeRevision) { store.focusBlocker() }
-    val blocker = remember(revision, blockerMode) {
-        if (blockerMode == FocusBlocker.USAGE) FocusWatcher.ready(activity) else FocusService.enabled(activity)
-    }
+    val runningBlocker = remember(revision, blockerMode) { FocusBlocking.running(activity) }
+    val blocker = runningBlocker != null
     // Adding the first lock, removing the last one or changing the method starts or stops the Usage access blocker.
     val watcherWanted = remember(storeRevision, revision) { FocusWatcher.wanted(activity) }
     LaunchedEffect(watcherWanted) { FocusWatcher.sync(activity) }
@@ -199,7 +198,7 @@ internal fun Dashboard(activity: MainActivity) {
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 when (destination) {
-                    Tab.FOCUS -> FocusPage(activity, now, blocker,
+                    Tab.FOCUS -> FocusPage(activity, now, blocker, runningBlocker,
                         onSetup = { setupSection = "Access"; tab = Tab.SETUP }, manageTags = { tagSlot = it })
                     Tab.HABITS -> HabitsPage(
                         activity, now, notify, alarms, editingId = editingHabit, onEdit = { editingHabit = it },
@@ -208,7 +207,7 @@ internal fun Dashboard(activity: MainActivity) {
                     Tab.STATS -> ActivityPage(activity, now)
                     Tab.SLEEP -> SleepRoutine(activity, now)
                     Tab.SETUP -> SetupPage(
-                        activity, blocker, blockerMode, nfc, notify, alarms, popups,
+                        activity, blocker, blockerMode, runningBlocker, nfc, notify, alarms, popups,
                         section = setupSection, onSectionChange = { setupSection = it }, manageTags = { tagSlot = it }
                     )
                 }
@@ -224,7 +223,7 @@ internal fun Dashboard(activity: MainActivity) {
 }
 
 @Composable
-private fun FocusPage(activity: MainActivity, now: Long, blocker: Boolean, onSetup: () -> Unit, manageTags: (TagSlot) -> Unit) {
+private fun FocusPage(activity: MainActivity, now: Long, blocker: Boolean, runningBlocker: FocusBlocker?, onSetup: () -> Unit, manageTags: (TagSlot) -> Unit) {
     val store = activity.store
     val locks = store.locks(now)
     val paired = store.hasTags(TagRole.FOCUS.slot)
@@ -249,9 +248,11 @@ private fun FocusPage(activity: MainActivity, now: Long, blocker: Boolean, onSet
             else -> "Focus lock is on"
         },
         when {
-            !blocker -> if (store.focusBlocker() == FocusBlocker.USAGE)
-                "Tapwell needs Usage access and Display over other apps to stop locked apps from opening."
-                else "Tapwell needs Accessibility access to stop locked apps from opening."
+            !blocker -> when (store.focusBlocker()) {
+                FocusBlocker.ACCESSIBILITY -> "Tapwell needs Accessibility access to stop locked apps from opening."
+                FocusBlocker.ON_DEMAND -> "Tapwell needs Usage access and a one-time permission to stop locked apps from opening."
+                FocusBlocker.USAGE -> "Tapwell needs Usage access and Display over other apps to stop locked apps from opening."
+            }
             !paired -> "Locked apps open only after you scan your Focus tag. Pair one to finish setting up."
             locks.isEmpty() -> "Add an app below. It will open only after you scan your Focus tag."
             else -> "${locks.size} locked · each scan opens an app for ${store.unlockMinutes()} min"
@@ -288,7 +289,7 @@ private fun FocusPage(activity: MainActivity, now: Long, blocker: Boolean, onSet
                 val status = when {
                     removal > 0 -> "Leaves Focus in ${timeLeft(removal)}"
                     access > 0 -> "Open now · ${timeLeft(access)} left"
-                    target == SHORTS && store.focusBlocker() == FocusBlocker.USAGE -> "Shorts only · not blocked with Usage access"
+                    target == SHORTS && runningBlocker == FocusBlocker.USAGE -> "Shorts only · not blocked with Usage access"
                     target == SHORTS -> "Shorts only"
                     else -> "Whole app"
                 } + if (limit > 0) " · $limit min a day" else ""
@@ -638,7 +639,7 @@ private fun HabitCard(activity: MainActivity, habit: Habit, now: Long, onConfigu
 
 @Composable
 private fun SetupPage(
-    activity: MainActivity, blocker: Boolean, blockerMode: FocusBlocker,
+    activity: MainActivity, blocker: Boolean, blockerMode: FocusBlocker, runningBlocker: FocusBlocker?,
     nfc: Boolean, notify: Boolean, alarms: Boolean, popups: Boolean,
     section: String, onSectionChange: (String) -> Unit, manageTags: (TagSlot) -> Unit
 ) {
@@ -722,7 +723,7 @@ private fun SetupPage(
                         modifier = Modifier.padding(horizontal = 20.dp))
                     SettingsGroup(null) {
                         fun status(ready: Boolean) = if (ready) RowStatus.READY else RowStatus.NEEDED
-                        SettingsRow("App blocking", blockerSummary(blockerMode, blocker),
+                        SettingsRow("App blocking", blockerSummary(blockerMode, runningBlocker),
                             GroupPosition.FIRST, status(blocker)) { blockerDialog = true }
                         SettingsRow("NFC", if (nfc) "Ready to scan your tags." else "Turn on NFC to scan your habit and Focus tags.",
                             GroupPosition.MIDDLE, status(nfc)) {

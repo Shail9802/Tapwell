@@ -10,7 +10,7 @@
     <string name="widget_activity_preview">Add this widget to see your daily activity.</string>
     <string name="focus_service_label">Tapwell app blocker</string>
     <string name="focus_service_summary">Lock chosen apps and the YouTube Shorts player.</string>
-    <string name="focus_service_description">Tapwell uses the foreground app name to enforce your locks and reads YouTube’s visible controls to identify the Shorts player. Tapwell does not save screen contents or send them off your device.</string>
+    <string name="focus_service_description">Tapwell receives events only from the apps you lock, to show its Focus lock screen, and reads YouTube’s visible controls to identify the Shorts player. It hears nothing from other apps. Tapwell does not save screen contents or send them off your device.</string>
     <style name="Theme.Tapwell" parent="android:style/Theme.DeviceDefault.DayNight">
         <item name="android:windowBackground">?android:attr/colorBackground</item>
         <item name="android:windowActionBar">false</item>

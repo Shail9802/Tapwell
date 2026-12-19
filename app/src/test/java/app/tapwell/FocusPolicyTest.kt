@@ -67,6 +67,40 @@ class FocusPolicyTest {
         assertEquals("Reels", tracker.top?.className)
     }
 
+    @Test fun chosenMethodRunsWhileItWorksOtherwiseUsageAccessStandsIn() {
+        assertEquals(FocusBlocker.ON_DEMAND, runningBlocker(FocusBlocker.ON_DEMAND, chosenReady = true, usageReady = true))
+        assertEquals(FocusBlocker.USAGE, runningBlocker(FocusBlocker.ACCESSIBILITY, chosenReady = false, usageReady = true))
+        assertEquals(FocusBlocker.USAGE, runningBlocker(FocusBlocker.ON_DEMAND, chosenReady = false, usageReady = true))
+        assertNull(runningBlocker(FocusBlocker.ACCESSIBILITY, chosenReady = false, usageReady = false))
+        assertNull(runningBlocker(FocusBlocker.USAGE, chosenReady = false, usageReady = false))
+    }
+
+    @Test fun onlyLooseningShortsBlockingNeedsTheFocusTag() {
+        assertTrue(blockerChangeNeedsTag(FocusBlocker.ACCESSIBILITY, FocusBlocker.USAGE, locks))
+        assertTrue(blockerChangeNeedsTag(FocusBlocker.ON_DEMAND, FocusBlocker.USAGE, locks))
+        assertFalse(blockerChangeNeedsTag(FocusBlocker.ACCESSIBILITY, FocusBlocker.ON_DEMAND, locks))
+        assertFalse(blockerChangeNeedsTag(FocusBlocker.USAGE, FocusBlocker.ACCESSIBILITY, locks))
+        assertFalse("Every method blocks whole apps", blockerChangeNeedsTag(FocusBlocker.ACCESSIBILITY, FocusBlocker.USAGE, setOf(INSTAGRAM)))
+    }
+
+    @Test fun accessibilityHearsOnlyFromLockedApps() {
+        assertEquals(setOf(INSTAGRAM, YOUTUBE), lockedPackages(locks))
+        assertEquals(setOf(YOUTUBE), lockedPackages(setOf(SHORTS, YOUTUBE)))
+        assertEquals(emptySet<String>(), lockedPackages(emptySet()))
+    }
+
+    @Test fun switchingTapwellsServiceKeepsOtherServices() {
+        val forms = listOf("app.tapwell/app.tapwell.FocusService", "app.tapwell/.FocusService")
+        val talkBack = "com.google.android.marvin.talkback/.TalkBackService"
+        assertEquals("app.tapwell/app.tapwell.FocusService", accessibilityServicesWith(null, forms, true))
+        assertEquals("$talkBack:app.tapwell/app.tapwell.FocusService", accessibilityServicesWith(talkBack, forms, true))
+        assertEquals("Not added twice, whichever spelling Android saved",
+            "$talkBack:app.tapwell/app.tapwell.FocusService", accessibilityServicesWith("app.tapwell/.FocusService:$talkBack", forms, true))
+        assertEquals(talkBack, accessibilityServicesWith("$talkBack:app.tapwell/.FocusService", forms, false))
+        assertEquals("", accessibilityServicesWith("app.tapwell/app.tapwell.FocusService", forms, false))
+        assertEquals("", accessibilityServicesWith("", forms, false))
+    }
+
     private companion object {
         const val LAUNCHER = "com.sec.android.app.launcher"
     }

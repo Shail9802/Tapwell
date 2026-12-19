@@ -1,8 +1,10 @@
+<!-- packageNames starts at Tapwell alone; FocusService widens it to the locked apps once connected. -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowStateChanged|typeWindowsChanged|typeWindowContentChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
-    android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows"
+    android:accessibilityFlags="flagReportViewIds"
     android:canRetrieveWindowContent="true"
     android:description="@string/focus_service_description"
     android:notificationTimeout="100"
+    android:packageNames="app.tapwell"
     android:summary="@string/focus_service_summary" />

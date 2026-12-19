@@ -205,6 +205,14 @@ internal class Store private constructor(context: Context) {
         prefs.edit().putString("focus_blocker", blocker.name).apply()
     }
 
+    /** Calls [action] whenever the lock list changes. Keep the returned listener to stop watching. */
+    fun onLocksChanged(action: () -> Unit): SharedPreferences.OnSharedPreferenceChangeListener =
+        SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key == "locks") action() }
+            .also(prefs::registerOnSharedPreferenceChangeListener)
+
+    fun stopWatching(listener: SharedPreferences.OnSharedPreferenceChangeListener) =
+        prefs.unregisterOnSharedPreferenceChangeListener(listener)
+
     fun wallpaperColors(): Boolean = prefs.getBoolean("wallpaper_colors", true)
 
     fun setWallpaperColors(enabled: Boolean) {
