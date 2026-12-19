@@ -130,7 +130,8 @@ internal fun Dashboard(activity: MainActivity) {
     val revision = activity.permissionRevision
     val storeRevision by store.revision.collectAsState()
     val blockerMode = remember(storeRevision) { store.focusBlocker() }
-    val runningBlocker = remember(revision, blockerMode) { FocusBlocking.running(activity) }
+    // Android binds or drops the Accessibility service a moment after a change, without telling the app; look again every 2 s.
+    val runningBlocker = remember(revision, blockerMode, now / 2_000) { FocusBlocking.running(activity) }
     val blocker = runningBlocker != null
     // Adding the first lock, removing the last one or changing the method starts or stops the Usage access blocker.
     val watcherWanted = remember(storeRevision, revision) { FocusWatcher.wanted(activity) }
@@ -718,7 +719,7 @@ private fun SetupPage(
                     }
                 }
                 "Access" -> {
-                    Text("Each of these opens Android’s own setting. Tapwell works without the ones you don’t need.",
+                    Text("Most of these open Android’s own setting. Tapwell works without the ones you don’t need.",
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 20.dp))
                     SettingsGroup(null) {

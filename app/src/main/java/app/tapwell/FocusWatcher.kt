@@ -85,13 +85,20 @@ class FocusWatcher : Service() {
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         if (receiverRegistered) unregisterReceiver(screen)
-        if (mode == FocusBlocker.ON_DEMAND) FocusBlocking.setServiceEnabled(this, false)
+        leaveOnDemand()
         super.onDestroy()
+    }
+
+    /** Turns off the service the on-demand method switched on, unless the user has just chosen it to stay on. */
+    private fun leaveOnDemand() {
+        if (mode == FocusBlocker.ON_DEMAND && FocusBlocking.chosen(this) != FocusBlocker.ACCESSIBILITY) {
+            FocusBlocking.setServiceEnabled(this, false)
+        }
     }
 
     private fun switchMode(running: FocusBlocker) {
         if (running == mode) return
-        if (mode == FocusBlocker.ON_DEMAND) FocusBlocking.setServiceEnabled(this, false)
+        leaveOnDemand()
         mode = running
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(this, running))
         if (running == FocusBlocker.ON_DEMAND) followForeground() else inspect()
